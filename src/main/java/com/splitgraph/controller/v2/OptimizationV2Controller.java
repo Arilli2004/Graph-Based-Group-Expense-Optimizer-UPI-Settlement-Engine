@@ -9,9 +9,12 @@ import com.splitgraph.dto.v2.SimulationResponse;
 import com.splitgraph.exception.ResourceNotFoundException;
 import com.splitgraph.model.Expense;
 import com.splitgraph.model.ExpenseGroup;
+import com.splitgraph.model.PaymentStatus;
+import com.splitgraph.model.Settlement;
 import com.splitgraph.model.SettlementStrategyType;
 import com.splitgraph.repository.ExpenseGroupRepository;
 import com.splitgraph.repository.ExpenseRepository;
+import com.splitgraph.repository.SettlementRepository;
 import com.splitgraph.security.GroupAuthorizationService;
 import com.splitgraph.security.UserPrincipal;
 import com.splitgraph.service.OptimizationServiceV2;
@@ -38,17 +41,20 @@ public class OptimizationV2Controller {
     private final GroupAuthorizationService authorizationService;
     private final ExpenseGroupRepository groupRepository;
     private final ExpenseRepository expenseRepository;
+    private final SettlementRepository settlementRepository;
 
     public OptimizationV2Controller(OptimizationServiceV2 optimizationService,
                                     WhatIfSimulatorService simulatorService,
                                     GroupAuthorizationService authorizationService,
                                     ExpenseGroupRepository groupRepository,
-                                    ExpenseRepository expenseRepository) {
+                                    ExpenseRepository expenseRepository,
+                                    SettlementRepository settlementRepository) {
         this.optimizationService = optimizationService;
         this.simulatorService = simulatorService;
         this.authorizationService = authorizationService;
         this.groupRepository = groupRepository;
         this.expenseRepository = expenseRepository;
+        this.settlementRepository = settlementRepository;
     }
 
     @PostMapping("/run")
@@ -85,6 +91,7 @@ public class OptimizationV2Controller {
         ExpenseGroup group = groupRepository.findByIdWithMembers(groupId)
                 .orElseThrow(() -> new ResourceNotFoundException("Group not found: " + groupId));
         List<Expense> expenses = expenseRepository.findByGroupIdWithDetails(groupId);
-        return ResponseEntity.ok(simulatorService.simulate(group, expenses, request));
+        List<Settlement> confirmed = settlementRepository.findByGroupIdAndStatusWithUsers(groupId, PaymentStatus.CONFIRMED);
+        return ResponseEntity.ok(simulatorService.simulate(group, expenses, confirmed, request));
     }
 }

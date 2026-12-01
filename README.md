@@ -43,14 +43,16 @@ Migrations live in `src/main/resources/db/migration/`:
 
 ## Quick Start
 
-### 1. Run via Docker Compose (Full Stack: PostgreSQL + Redis + Backend + AI Service + Frontend)
+### 1. Run via Docker Compose (Full Stack: PostgreSQL 16 + Redis 7 + AI Service + Backend + Frontend)
 
 ```bash
 docker compose up --build
 ```
-- **Frontend UI:** http://localhost:3000
+- **Frontend UI:** http://localhost:3000 (override host port if `3000` is busy via `FRONTEND_PORT=3001 docker compose up --build`)
 - **Backend API & Swagger:** http://localhost:8080/swagger-ui.html
 - **AI Microservice Health:** http://localhost:8000/health
+
+Detailed system diagrams, integer-paise financial invariants, security controls, and Flyway V1→V2 migration architecture are documented in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ### 2. Local Development (Zero External DB Required)
 

@@ -1,4 +1,4 @@
-import { useOutletContext, Link } from "react-router-dom";
+import { useOutletContext, Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDownLeft, ArrowUpRight, Clock, Wallet } from "lucide-react";
 import type { AppOutletContext } from "../components/layout/AppShell";
@@ -13,6 +13,7 @@ import { EmptyState, LoadingCards } from "../components/common/StateViews";
 
 export function DashboardPage() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const { groups, activeGroupId } = useOutletContext<AppOutletContext>();
 
   const { data: analytics, isLoading: loadingAnalytics } = useQuery({
@@ -45,9 +46,7 @@ export function DashboardPage() {
         title="No Expense Groups Yet"
         description="Create your first roommate, hostel, or travel group to start tracking expenses and optimizing UPI settlements."
         actionLabel="Create a Group"
-        onAction={() => {
-          window.location.href = "/app/groups";
-        }}
+        onAction={() => navigate("/app/groups")}
       />
     );
   }
@@ -55,7 +54,9 @@ export function DashboardPage() {
   const myBalance = graphData?.netBalances.find((b) => b.user.id === user?.id)?.netBalancePaise ?? 0;
   const youOwe = myBalance < 0 ? Math.abs(myBalance) : 0;
   const youAreOwed = myBalance > 0 ? myBalance : 0;
-  const pendingSettlements = settlements.filter((s) => s.status !== "CONFIRMED").length;
+  const pendingSettlements = settlements.filter(
+    (s) => s.status !== "CONFIRMED" && s.status !== "FAILED"
+  ).length;
 
   return (
     <div className="space-y-6">

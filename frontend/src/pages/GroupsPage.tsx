@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { useOutletContext } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { useOutletContext, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import type { AppOutletContext } from "../components/layout/AppShell";
@@ -15,8 +15,19 @@ import { SpinnerBanner } from "../components/common/StateViews";
 
 export function GroupsPage() {
   const { groups, activeGroupId, setActiveGroupId } = useOutletContext<AppOutletContext>();
+  const { groupId } = useParams<{ groupId?: string }>();
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
+
+  useEffect(() => {
+    if (!groupId) return;
+    const parsed = Number(groupId);
+    if (Number.isInteger(parsed) && parsed > 0 && parsed !== activeGroupId) {
+      if (groups.some((g) => g.id === parsed)) {
+        setActiveGroupId(parsed);
+      }
+    }
+  }, [groupId, groups, activeGroupId, setActiveGroupId]);
 
   const [newGroupName, setNewGroupName] = useState("");
   const [newGroupDesc, setNewGroupDesc] = useState("");

@@ -17,6 +17,9 @@ import com.splitgraph.model.User;
 import com.splitgraph.repository.RefreshTokenRepository;
 import com.splitgraph.repository.UserRepository;
 import com.splitgraph.security.JwtService;
+import com.splitgraph.security.TokenRevocationService;
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,17 +37,20 @@ public class AuthService {
     private final RefreshTokenRepository refreshTokenRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final TokenRevocationService tokenRevocationService;
     private final AuditLogService auditLogService;
 
     public AuthService(UserRepository userRepository,
                        RefreshTokenRepository refreshTokenRepository,
                        PasswordEncoder passwordEncoder,
                        JwtService jwtService,
+                       TokenRevocationService tokenRevocationService,
                        AuditLogService auditLogService) {
         this.userRepository = userRepository;
         this.refreshTokenRepository = refreshTokenRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
+        this.tokenRevocationService = tokenRevocationService;
         this.auditLogService = auditLogService;
     }
 
@@ -142,7 +148,17 @@ public class AuthService {
     }
 
     @Transactional
-    public void logout(Long userId, String rawRefreshToken, String ipAddress) {
+    public void logout(Long userId, String rawRefreshToken, String rawAccessToken, String ipAddress) {
+        if (rawAccessToken != null && !rawAccessToken.isBlank()) {
+            try {
+                Claims claims = jwtService.parseAndValidate(rawAccessToken);
+                if (claims.getExpiration() != null) {
+                    tokenRevocationService.revokeAccessToken(claims.getId(), claims.getExpiration().toInstant());
+                }
+            } catch (JwtException ignored) {
+                // Access token already expired/invalid
+            }
+        }
         if (rawRefreshToken != null && !rawRefreshToken.isBlank()) {
             refreshTokenRepository.findByTokenHash(jwtService.hashToken(rawRefreshToken.trim()))
                     .ifPresent(token -> {
@@ -158,7 +174,7 @@ public class AuthService {
         userRepository.findById(userId).ifPresent(user ->
                 auditLogService.log(user.getId(), user.getEmail(), null,
                         "USER_LOGOUT", "User", String.valueOf(user.getId()),
-                        "User logged out and revoked refresh token", null, ipAddress));
+                        "User logged out and revoked tokens", null, ipAddress));
     }
 
     @Transactional(readOnly = true)

@@ -28,5 +28,14 @@ public interface SettlementRepository extends JpaRepository<Settlement, Long> {
     @Query("SELECT s FROM Settlement s WHERE (s.payer.id = :userId OR s.receiver.id = :userId) ORDER BY s.createdAt DESC")
     List<Settlement> findForUser(@Param("userId") Long userId);
 
+    @EntityGraph(attributePaths = {"payer", "receiver", "group", "plan"})
+    @Query("SELECT s FROM Settlement s WHERE s.group.id = :groupId AND s.status = :status ORDER BY s.id ASC")
+    List<Settlement> findByGroupIdAndStatusWithUsers(@Param("groupId") Long groupId,
+                                                     @Param("status") PaymentStatus status);
+
+    @EntityGraph(attributePaths = {"payer", "receiver"})
+    @Query("SELECT s FROM Settlement s WHERE s.group.id = :groupId AND s.status IN ('PENDING', 'INITIATED')")
+    List<Settlement> findOpenPendingByGroupId(@Param("groupId") Long groupId);
+
     long countByGroupIdAndStatus(Long groupId, PaymentStatus status);
 }

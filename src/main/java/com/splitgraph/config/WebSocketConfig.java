@@ -5,6 +5,7 @@ import com.splitgraph.exception.UnauthorizedException;
 import com.splitgraph.security.CustomUserDetailsService;
 import com.splitgraph.security.GroupAuthorizationService;
 import com.splitgraph.security.JwtService;
+import com.splitgraph.security.TokenRevocationService;
 import com.splitgraph.security.UserPrincipal;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
@@ -34,15 +35,18 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     private final JwtService jwtService;
     private final CustomUserDetailsService userDetailsService;
     private final GroupAuthorizationService groupAuthorizationService;
+    private final TokenRevocationService tokenRevocationService;
     private final SplitGraphProperties properties;
 
     public WebSocketConfig(JwtService jwtService,
                            CustomUserDetailsService userDetailsService,
                            GroupAuthorizationService groupAuthorizationService,
+                           TokenRevocationService tokenRevocationService,
                            SplitGraphProperties properties) {
         this.jwtService = jwtService;
         this.userDetailsService = userDetailsService;
         this.groupAuthorizationService = groupAuthorizationService;
+        this.tokenRevocationService = tokenRevocationService;
         this.properties = properties;
     }
 
@@ -81,7 +85,13 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                     String token = authHeader.substring(7).trim();
                     try {
                         Claims claims = jwtService.parseAndValidate(token);
+                        if (tokenRevocationService.isRevoked(claims.getId())) {
+                            throw new UnauthorizedException("Revoked JWT for WebSocket connection");
+                        }
                         UserPrincipal principal = (UserPrincipal) userDetailsService.loadUserByUsername(claims.getSubject());
+                        if (!principal.isEnabled() || !principal.isAccountNonLocked()) {
+                            throw new UnauthorizedException("Account disabled for WebSocket connection");
+                        }
                         UsernamePasswordAuthenticationToken auth =
                                 new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities());
                         accessor.setUser(auth);

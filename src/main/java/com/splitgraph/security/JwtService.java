@@ -38,6 +38,7 @@ public class JwtService {
         Instant now = Instant.now();
         Instant expiry = now.plusMillis(properties.getSecurity().getAccessTokenExpirationMs());
         return Jwts.builder()
+                .id(UUID.randomUUID().toString())
                 .issuer(ISSUER)
                 .subject(user.getEmail())
                 .claim("uid", user.getId())

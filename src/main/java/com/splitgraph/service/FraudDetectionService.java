@@ -16,6 +16,7 @@ import com.splitgraph.repository.PaymentRepository;
 import com.splitgraph.repository.ReceiptRepository;
 import com.splitgraph.util.MoneyUtils;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
@@ -117,7 +118,7 @@ public class FraudDetectionService {
         }
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void evaluateDuplicatePaymentReference(Long groupId, Long settlementId, Long actorId, String referenceId) {
         if (referenceId == null || referenceId.isBlank()) {
             return;

@@ -17,6 +17,7 @@ import com.splitgraph.dto.v2.OptimizationDtosV2.SettlementItemV2Dto;
 import com.splitgraph.exception.ResourceNotFoundException;
 import com.splitgraph.model.Expense;
 import com.splitgraph.model.ExpenseGroup;
+import com.splitgraph.model.PaymentStatus;
 import com.splitgraph.model.Settlement;
 import com.splitgraph.model.SettlementPlan;
 import com.splitgraph.model.SettlementStrategyType;
@@ -74,6 +75,8 @@ public class OptimizationServiceV2 {
         ExpenseGroup group = groupRepository.findByIdWithMembers(groupId)
                 .orElseThrow(() -> new ResourceNotFoundException("Group not found: " + groupId));
         List<Expense> expenses = expenseRepository.findByGroupIdWithDetails(groupId);
+        List<Settlement> confirmedSettlements =
+                settlementRepository.findByGroupIdAndStatusWithUsers(groupId, PaymentStatus.CONFIRMED);
 
         SettlementStrategyType strategy = request != null && request.strategy() != null
                 ? request.strategy()
@@ -81,13 +84,20 @@ public class OptimizationServiceV2 {
         boolean persistPlan = request == null || request.persistPlan() == null || request.persistPlan();
         boolean includeBenchmarks = request == null || request.includeBenchmarks() == null || request.includeBenchmarks();
 
-        OptimizationResultV2 result = engine.optimizeV2(group.getMembers(), expenses, strategy, includeBenchmarks);
+        OptimizationResultV2 result = engine.optimizeV2(
+                group.getMembers(), expenses, confirmedSettlements, strategy, includeBenchmarks);
 
         Long planId = null;
         Instant createdAt = Instant.now();
         List<SettlementItemV2Dto> settlementItems = new ArrayList<>();
 
         if (persistPlan) {
+            // Supersede any stale PENDING/INITIATED settlements from earlier plans to prevent double-payment
+            for (Settlement stale : settlementRepository.findOpenPendingByGroupId(groupId)) {
+                stale.setStatus(PaymentStatus.FAILED);
+                stale.setDisputeReason("Superseded by newly generated settlement plan");
+                settlementRepository.save(stale);
+            }
             SettlementPlan plan = new SettlementPlan(
                     group,
                     result.strategy(),
@@ -160,37 +170,40 @@ public class OptimizationServiceV2 {
         ExpenseGroup group = groupRepository.findByIdWithMembers(groupId)
                 .orElseThrow(() -> new ResourceNotFoundException("Group not found: " + groupId));
         List<Expense> expenses = expenseRepository.findByGroupIdWithDetails(groupId);
+        List<Settlement> confirmedSettlements =
+                settlementRepository.findByGroupIdAndStatusWithUsers(groupId, PaymentStatus.CONFIRMED);
 
         SettlementStrategyType strategy = strategyType != null ? strategyType : SettlementStrategyType.GREEDY;
-        OptimizationResultV2 result = engine.optimizeV2(group.getMembers(), expenses, strategy, true);
+        OptimizationResultV2 result = engine.optimizeV2(
+                group.getMembers(), expenses, confirmedSettlements, strategy, true);
 
         List<Settlement> existingLatest = planRepository.findFirstByGroupIdOrderByCreatedAtDesc(groupId)
                 .map(plan -> settlementRepository.findByPlanIdWithUsers(plan.getId()))
                 .orElse(List.of());
 
-        List<SettlementItemV2Dto> items = existingLatest.isEmpty()
-                ? result.transfers().stream()
-                        .map(tx -> new SettlementItemV2Dto(
-                                null,
-                                UserDto.from(tx.from()),
-                                UserDto.from(tx.to()),
-                                tx.amountPaise(),
-                                MoneyUtils.paiseToRupees(tx.amountPaise()),
-                                com.splitgraph.model.PaymentStatus.PENDING,
-                                engine.generateUpiDeepLink(tx.to(), tx.amountPaise(), null),
-                                null))
-                        .toList()
-                : existingLatest.stream()
-                        .map(s -> new SettlementItemV2Dto(
-                                s.getId(),
-                                UserDto.from(s.getPayer()),
-                                UserDto.from(s.getReceiver()),
-                                s.getAmountPaise(),
-                                MoneyUtils.paiseToRupees(s.getAmountPaise()),
-                                s.getStatus(),
-                                s.getUpiDeepLink(),
-                                s.getPaymentReference()))
-                        .toList();
+        List<SettlementItemV2Dto> items = result.transfers().stream()
+                .map(tx -> {
+                    Settlement matched = existingLatest.stream()
+                            .filter(s -> s.getStatus() != PaymentStatus.CONFIRMED
+                                    && s.getStatus() != PaymentStatus.FAILED
+                                    && s.getPayer().getId().equals(tx.from().getId())
+                                    && s.getReceiver().getId().equals(tx.to().getId())
+                                    && s.getAmountPaise() == tx.amountPaise())
+                            .findFirst()
+                            .orElse(null);
+                    return new SettlementItemV2Dto(
+                            matched != null ? matched.getId() : null,
+                            UserDto.from(tx.from()),
+                            UserDto.from(tx.to()),
+                            tx.amountPaise(),
+                            MoneyUtils.paiseToRupees(tx.amountPaise()),
+                            matched != null ? matched.getStatus() : PaymentStatus.PENDING,
+                            matched != null ? matched.getUpiDeepLink()
+                                    : engine.generateUpiDeepLink(tx.to(), tx.amountPaise(), null),
+                            matched != null ? matched.getPaymentReference() : null
+                    );
+                })
+                .toList();
 
         return buildResponse(
                 existingLatest.isEmpty() ? null : existingLatest.get(0).getPlan().getId(),
@@ -231,7 +244,10 @@ public class OptimizationServiceV2 {
         ExpenseGroup group = groupRepository.findByIdWithMembers(groupId)
                 .orElseThrow(() -> new ResourceNotFoundException("Group not found: " + groupId));
         List<Expense> expenses = expenseRepository.findByGroupIdWithDetails(groupId);
-        OptimizationResultV2 result = engine.optimizeV2(group.getMembers(), expenses, SettlementStrategyType.GREEDY, false);
+        List<Settlement> confirmedSettlements =
+                settlementRepository.findByGroupIdAndStatusWithUsers(groupId, PaymentStatus.CONFIRMED);
+        OptimizationResultV2 result = engine.optimizeV2(
+                group.getMembers(), expenses, confirmedSettlements, SettlementStrategyType.GREEDY, false);
         long bottleneckPaise = result.detectedCycles().stream()
                 .mapToLong(c -> MoneyUtils.rupeesToPaise(c.bottleneckAmount()))
                 .sum();

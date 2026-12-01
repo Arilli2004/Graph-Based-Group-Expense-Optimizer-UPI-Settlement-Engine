@@ -104,7 +104,11 @@ public class AnalyticsService {
                 shareByMember.merge(split.getKey().getId(), split.getValue(), Long::sum);
             }
         }
-        Map<User, Long> netBalances = engine.computeNetBalancesPaise(group.getMembers(), expenses);
+        List<Settlement> confirmedList = settlements.stream()
+                .filter(s -> s.getStatus() == PaymentStatus.CONFIRMED)
+                .toList();
+        Map<User, Long> netBalances = engine.computeNetBalancesPaise(
+                group.getMembers(), expenses, confirmedList);
 
         List<MemberContributionPoint> memberContributions = group.getMembers().stream()
                 .map(m -> new MemberContributionPoint(
@@ -149,8 +153,11 @@ public class AnalyticsService {
                         weeklyCount.getOrDefault(e.getKey(), 0L)))
                 .toList();
 
-        long totalSettlements = settlements.size();
-        long confirmedSettlements = settlements.stream()
+        List<Settlement> activeSettlements = settlements.stream()
+                .filter(s -> s.getStatus() != PaymentStatus.FAILED)
+                .toList();
+        long totalSettlements = activeSettlements.size();
+        long confirmedSettlements = activeSettlements.stream()
                 .filter(s -> s.getStatus() == PaymentStatus.CONFIRMED)
                 .count();
         double completionRate = totalSettlements > 0

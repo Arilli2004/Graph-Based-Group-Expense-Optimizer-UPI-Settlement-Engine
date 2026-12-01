@@ -18,6 +18,8 @@ import com.splitgraph.dto.TransactionDto;
 import com.splitgraph.dto.UserDto;
 import com.splitgraph.model.Expense;
 import com.splitgraph.model.ExpenseStatus;
+import com.splitgraph.model.PaymentStatus;
+import com.splitgraph.model.Settlement;
 import com.splitgraph.model.SettlementStrategyType;
 import com.splitgraph.model.User;
 import com.splitgraph.util.MoneyUtils;
@@ -116,6 +118,18 @@ public class DebtSimplifierEngine {
                                            List<Expense> expenses,
                                            SettlementStrategyType strategyType,
                                            boolean includeBenchmarks) {
+        return optimizeV2(members, expenses, List.of(), strategyType, includeBenchmarks);
+    }
+
+    /**
+     * V2 integer-paise optimization pipeline factoring in already-confirmed settlements so
+     * confirmed payments permanently reduce remaining group balances.
+     */
+    public OptimizationResultV2 optimizeV2(Collection<User> members,
+                                           List<Expense> expenses,
+                                           List<Settlement> confirmedSettlements,
+                                           SettlementStrategyType strategyType,
+                                           boolean includeBenchmarks) {
         Set<User> allParticipants = new LinkedHashSet<>(members);
         long totalSpendPaise = 0L;
 
@@ -130,12 +144,24 @@ public class DebtSimplifierEngine {
             allParticipants.addAll(expense.getPaiseSplits().keySet());
         }
 
-        // Step 1: O(E) integer-paise net balance aggregation
-        Map<User, Long> netBalancesPaise = computeNetBalancesPaise(allParticipants, activeExpenses);
+        List<Settlement> validConfirmed = new ArrayList<>();
+        if (confirmedSettlements != null) {
+            for (Settlement s : confirmedSettlements) {
+                if (s.getStatus() == PaymentStatus.CONFIRMED && s.getAmountPaise() > 0L) {
+                    validConfirmed.add(s);
+                    allParticipants.add(s.getPayer());
+                    allParticipants.add(s.getReceiver());
+                }
+            }
+        }
+
+        // Step 1: O(E) integer-paise net balance aggregation (expenses minus confirmed settlements)
+        Map<User, Long> netBalancesPaise = computeNetBalancesPaise(allParticipants, activeExpenses, validConfirmed);
         verifyZeroSumInvariant(netBalancesPaise);
 
         // Step 2: Raw pairwise adjacency graph + DFS circular debt detection
-        Map<User, Map<User, Long>> rawAdjacencyPaise = buildRawPairwiseAdjacencyPaise(allParticipants, activeExpenses);
+        Map<User, Map<User, Long>> rawAdjacencyPaise =
+                buildRawPairwiseAdjacencyPaise(allParticipants, activeExpenses, validConfirmed);
         List<PaiseDebtEdge> rawEdges = extractDebtEdgesPaise(rawAdjacencyPaise);
         List<DebtCycleDto> detectedCycles = cycleDetector.detectCycles(rawAdjacencyPaise, userComparator());
 
@@ -151,7 +177,8 @@ public class DebtSimplifierEngine {
                 SettlementStepType.GRAPH_CONSTRUCTION,
                 "Construct Directed Debt Graph",
                 "Built " + rawEdges.size() + " pairwise debt edge(s) across " + allParticipants.size()
-                        + " member(s) and detected " + detectedCycles.size() + " circular debt cycle(s).",
+                        + " member(s), offset by " + validConfirmed.size() + " confirmed settlement(s), and detected "
+                        + detectedCycles.size() + " circular debt cycle(s).",
                 null, null, null, null, totalSpendPaise
         ));
         allSteps.add(new AlgorithmStep(
@@ -198,6 +225,12 @@ public class DebtSimplifierEngine {
      * Exact integer-paise net balance computation in O(E) time.
      */
     public Map<User, Long> computeNetBalancesPaise(Collection<User> participants, List<Expense> expenses) {
+        return computeNetBalancesPaise(participants, expenses, List.of());
+    }
+
+    public Map<User, Long> computeNetBalancesPaise(Collection<User> participants,
+                                                   List<Expense> expenses,
+                                                   List<Settlement> confirmedSettlements) {
         Map<User, Long> netBalances = new LinkedHashMap<>();
         List<User> ordered = participants.stream().sorted(userComparator()).toList();
         for (User participant : ordered) {
@@ -221,6 +254,23 @@ public class DebtSimplifierEngine {
                 netBalances.merge(payer, owedPaise, Long::sum);
             }
         }
+
+        if (confirmedSettlements != null) {
+            for (Settlement s : confirmedSettlements) {
+                if (s.getStatus() != PaymentStatus.CONFIRMED || s.getAmountPaise() <= 0L) {
+                    continue;
+                }
+                User payer = s.getPayer();
+                User receiver = s.getReceiver();
+                if (payer.equals(receiver)) {
+                    continue;
+                }
+                netBalances.putIfAbsent(payer, 0L);
+                netBalances.putIfAbsent(receiver, 0L);
+                netBalances.merge(payer, s.getAmountPaise(), Long::sum);
+                netBalances.merge(receiver, -s.getAmountPaise(), Long::sum);
+            }
+        }
         return netBalances;
     }
 
@@ -238,6 +288,12 @@ public class DebtSimplifierEngine {
 
     public Map<User, Map<User, Long>> buildRawPairwiseAdjacencyPaise(Collection<User> participants,
                                                                        List<Expense> expenses) {
+        return buildRawPairwiseAdjacencyPaise(participants, expenses, List.of());
+    }
+
+    public Map<User, Map<User, Long>> buildRawPairwiseAdjacencyPaise(Collection<User> participants,
+                                                                       List<Expense> expenses,
+                                                                       List<Settlement> confirmedSettlements) {
         Map<User, Map<User, Long>> grossLedger = new LinkedHashMap<>();
         for (User user : participants) {
             grossLedger.put(user, new LinkedHashMap<>());
@@ -257,6 +313,21 @@ public class DebtSimplifierEngine {
                 }
                 grossLedger.computeIfAbsent(borrower, ignored -> new LinkedHashMap<>())
                         .merge(payer, owedPaise, Long::sum);
+            }
+        }
+
+        if (confirmedSettlements != null) {
+            for (Settlement s : confirmedSettlements) {
+                if (s.getStatus() != PaymentStatus.CONFIRMED || s.getAmountPaise() <= 0L) {
+                    continue;
+                }
+                User payer = s.getPayer();
+                User receiver = s.getReceiver();
+                if (payer.equals(receiver)) {
+                    continue;
+                }
+                grossLedger.computeIfAbsent(receiver, ignored -> new LinkedHashMap<>())
+                        .merge(payer, s.getAmountPaise(), Long::sum);
             }
         }
 

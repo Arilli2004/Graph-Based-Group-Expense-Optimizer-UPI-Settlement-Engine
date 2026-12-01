@@ -89,10 +89,9 @@ public class PaymentTrackingService {
     @Transactional
     public SettlementDetailV2Dto initiate(Long settlementId, String idempotencyKey, UserPrincipal principal) {
         Settlement settlement = findSettlementOrThrow(settlementId);
-        authorizationService.requireMembership(settlement.getGroup().getId(), principal);
+        GroupRole role = authorizationService.requireMembership(settlement.getGroup().getId(), principal);
 
-        if (!settlement.getPayer().getId().equals(principal.getId())
-                && !authorizationService.requireMembership(settlement.getGroup().getId(), principal).canManageGroup()) {
+        if (!settlement.getPayer().getId().equals(principal.getId()) && !role.canManageGroup()) {
             throw new ForbiddenException("Only the payer or group admin can initiate this payment");
         }
         if (settlement.getStatus() == PaymentStatus.CONFIRMED) {
@@ -176,10 +175,14 @@ public class PaymentTrackingService {
     @Transactional
     public SettlementDetailV2Dto confirmPayment(Long settlementId, ConfirmPaymentRequest request, UserPrincipal principal) {
         Settlement settlement = findSettlementOrThrow(settlementId);
-        GroupRole role = authorizationService.requireMembership(settlement.getGroup().getId(), principal);
+        authorizationService.requireMembership(settlement.getGroup().getId(), principal);
 
-        if (!settlement.getReceiver().getId().equals(principal.getId()) && !role.canManageGroup()) {
-            throw new ForbiddenException("Only the payment receiver (or group admin) can confirm receipt");
+        boolean isPayer = settlement.getPayer().getId().equals(principal.getId());
+        boolean isReceiver = settlement.getReceiver().getId().equals(principal.getId());
+        boolean isPlatformAdmin = principal.getPlatformRole() == com.splitgraph.model.PlatformRole.ADMIN;
+
+        if (isPayer || (!isReceiver && !isPlatformAdmin)) {
+            throw new ForbiddenException("Only the payment receiver can confirm receipt of funds");
         }
         if (settlement.getStatus() == PaymentStatus.CONFIRMED) {
             String key = "confirm:" + settlementId + ":" + request.idempotencyKey().trim();

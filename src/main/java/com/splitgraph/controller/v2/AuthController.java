@@ -58,7 +58,11 @@ public class AuthController {
                                        @RequestBody(required = false) LogoutRequest request,
                                        HttpServletRequest httpRequest) {
         String token = request != null ? request.refreshToken() : null;
-        authService.logout(principal.getId(), token, resolveIp(httpRequest));
+        String authHeader = httpRequest.getHeader("Authorization");
+        String accessToken = (authHeader != null && authHeader.startsWith("Bearer "))
+                ? authHeader.substring(7).trim()
+                : null;
+        authService.logout(principal.getId(), token, accessToken, resolveIp(httpRequest));
         return ResponseEntity.noContent().build();
     }
 

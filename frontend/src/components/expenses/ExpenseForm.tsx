@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ExpenseCategory, ExpenseV2, GroupMemberDto, SplitType } from "../../types/api";
 import { rupeesToPaise } from "../../utils/format";
 import { SplitCalculator } from "./SplitCalculator";
@@ -48,10 +48,14 @@ export function ExpenseForm({
   const [notes, setNotes] = useState("");
   const [selectedIds, setSelectedIds] = useState<number[]>(members.map((m) => m.userId));
   const [exactSplitsPaise, setExactSplitsPaise] = useState<Record<number, number>>({});
+  const [exactDraftStrings, setExactDraftStrings] = useState<Record<number, string>>({});
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const wasEditingRef = useRef(false);
 
   useEffect(() => {
+    setErrorMsg(null);
     if (initialExpense) {
+      wasEditingRef.current = true;
       setDescription(initialExpense.description);
       setAmountStr((initialExpense.amountPaise / 100).toFixed(2));
       setPaidByUserId(initialExpense.paidBy.id);
@@ -60,11 +64,24 @@ export function ExpenseForm({
       setNotes(initialExpense.notes ?? "");
       setSelectedIds(initialExpense.splits.map((s) => s.user.id));
       const exactMap: Record<number, number> = {};
+      const draftMap: Record<number, string> = {};
       initialExpense.splits.forEach((s) => {
         exactMap[s.user.id] = s.owedPaise;
+        draftMap[s.user.id] = (s.owedPaise / 100).toFixed(2);
       });
       setExactSplitsPaise(exactMap);
+      setExactDraftStrings(draftMap);
     } else {
+      if (wasEditingRef.current) {
+        wasEditingRef.current = false;
+        setDescription("");
+        setAmountStr("");
+        setSplitType("EQUAL");
+        setCategory("GENERAL");
+        setNotes("");
+        setExactSplitsPaise({});
+        setExactDraftStrings({});
+      }
       setPaidByUserId((prev) => (members.some((m) => m.userId === prev) ? prev : members[0]?.userId ?? 0));
       setSelectedIds(members.map((m) => m.userId));
     }
@@ -83,10 +100,14 @@ export function ExpenseForm({
     const base = Math.floor(amountPaise / members.length);
     const rem = amountPaise % members.length;
     const next: Record<number, number> = {};
+    const nextDraft: Record<number, string> = {};
     members.forEach((m, idx) => {
-      next[m.userId] = base + (idx < rem ? 1 : 0);
+      const share = base + (idx < rem ? 1 : 0);
+      next[m.userId] = share;
+      nextDraft[m.userId] = (share / 100).toFixed(2);
     });
     setExactSplitsPaise(next);
+    setExactDraftStrings(nextDraft);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -124,6 +145,7 @@ export function ExpenseForm({
       setAmountStr("");
       setNotes("");
       setExactSplitsPaise({});
+      setExactDraftStrings({});
     }
   };
 
@@ -161,8 +183,8 @@ export function ExpenseForm({
         />
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="min-w-0 sm:col-span-2">
           <label htmlFor="exp-amount" className="block text-xs font-medium text-muted mb-1">
             Amount (₹)
           </label>
@@ -178,7 +200,7 @@ export function ExpenseForm({
             className="w-full rounded-lg bg-surface border border-line px-3 py-2 text-sm font-mono text-ink"
           />
         </div>
-        <div>
+        <div className="min-w-0">
           <label htmlFor="exp-payer" className="block text-xs font-medium text-muted mb-1">
             Paid By
           </label>
@@ -195,7 +217,7 @@ export function ExpenseForm({
             ))}
           </select>
         </div>
-        <div>
+        <div className="min-w-0">
           <label htmlFor="exp-category" className="block text-xs font-medium text-muted mb-1">
             Category
           </label>
@@ -219,7 +241,10 @@ export function ExpenseForm({
           <button
             key={type}
             type="button"
-            onClick={() => setSplitType(type)}
+            onClick={() => {
+              setSplitType(type);
+              setErrorMsg(null);
+            }}
             className={`py-1.5 text-xs font-semibold rounded-md transition-colors ${
               splitType === type ? "bg-indigo-600 text-white" : "text-muted hover:text-ink"
             }`}
@@ -236,7 +261,15 @@ export function ExpenseForm({
         selectedParticipantIds={selectedIds}
         onToggleParticipant={handleToggleParticipant}
         exactSplitsPaise={exactSplitsPaise}
-        onChangeExact={(uid, paise) => setExactSplitsPaise((prev) => ({ ...prev, [uid]: paise }))}
+        exactDraftStrings={exactDraftStrings}
+        onChangeExact={(uid, raw) => {
+          setExactDraftStrings((prev) => ({ ...prev, [uid]: raw }));
+          const parsed = parseFloat(raw || "0");
+          setExactSplitsPaise((prev) => ({
+            ...prev,
+            [uid]: Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed * 100) : 0,
+          }));
+        }}
         onDistributeEqually={handleDistributeEqually}
       />
 

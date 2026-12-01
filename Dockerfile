@@ -11,7 +11,8 @@ RUN mvn -B package -DskipTests
 # Stage 2: Minimal non-root runtime
 FROM eclipse-temurin:17-jre-jammy
 WORKDIR /app
-RUN addgroup --system --gid 1001 splitgraph && \
+RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/* && \
+    addgroup --system --gid 1001 splitgraph && \
     adduser --system --uid 1001 --ingroup splitgraph splitgraph
 COPY --from=builder --chown=splitgraph:splitgraph /build/target/*.jar app.jar
 USER splitgraph

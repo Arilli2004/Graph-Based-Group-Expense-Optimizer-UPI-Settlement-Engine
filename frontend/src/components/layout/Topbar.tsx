@@ -2,7 +2,7 @@ import { Bell, LogOut, Menu, Moon, Sun } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import { useTheme } from "../../context/ThemeContext";
 import type { GroupDetail, NotificationItem } from "../../types/api";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { governanceApi } from "../../api/endpoints";
 import { useQueryClient } from "@tanstack/react-query";
 
@@ -25,6 +25,25 @@ export function Topbar({
   const { theme, toggleTheme } = useTheme();
   const queryClient = useQueryClient();
   const [notifOpen, setNotifOpen] = useState(false);
+  const notifContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!notifOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setNotifOpen(false);
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      if (notifContainerRef.current && !notifContainerRef.current.contains(e.target as Node)) {
+        setNotifOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("mousedown", onMouseDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("mousedown", onMouseDown);
+    };
+  }, [notifOpen]);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
@@ -78,7 +97,7 @@ export function Topbar({
           {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
         </button>
 
-        <div className="relative">
+        <div className="relative" ref={notifContainerRef}>
           <button
             type="button"
             onClick={() => setNotifOpen((prev) => !prev)}

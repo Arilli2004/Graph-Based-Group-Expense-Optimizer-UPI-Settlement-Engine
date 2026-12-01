@@ -8,7 +8,8 @@ interface SplitCalculatorProps {
   selectedParticipantIds: number[];
   onToggleParticipant: (userId: number) => void;
   exactSplitsPaise: Record<number, number>;
-  onChangeExact: (userId: number, paise: number) => void;
+  exactDraftStrings: Record<number, string>;
+  onChangeExact: (userId: number, raw: string) => void;
   onDistributeEqually: () => void;
 }
 
@@ -19,6 +20,7 @@ export function SplitCalculator({
   selectedParticipantIds,
   onToggleParticipant,
   exactSplitsPaise,
+  exactDraftStrings,
   onChangeExact,
   onDistributeEqually,
 }: SplitCalculatorProps) {
@@ -71,7 +73,7 @@ export function SplitCalculator({
       </div>
       <div className="space-y-2 max-h-48 overflow-y-auto">
         {members.map((m) => {
-          const valRupees = ((exactSplitsPaise[m.userId] ?? 0) / 100).toFixed(2);
+          const valStr = exactDraftStrings[m.userId] ?? "";
           return (
             <div key={m.userId} className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-ink truncate">{m.name}</span>
@@ -80,11 +82,8 @@ export function SplitCalculator({
                 step="0.01"
                 min="0"
                 aria-label={`Exact share for ${m.name}`}
-                defaultValue={valRupees === "0.00" ? "" : valRupees}
-                onChange={(e) => {
-                  const rupees = parseFloat(e.target.value || "0");
-                  onChangeExact(m.userId, Number.isFinite(rupees) ? Math.round(rupees * 100) : 0);
-                }}
+                value={valStr}
+                onChange={(e) => onChangeExact(m.userId, e.target.value)}
                 placeholder="0.00"
                 className="w-28 rounded-lg bg-surface border border-line px-2.5 py-1 text-xs font-mono text-right text-ink"
               />

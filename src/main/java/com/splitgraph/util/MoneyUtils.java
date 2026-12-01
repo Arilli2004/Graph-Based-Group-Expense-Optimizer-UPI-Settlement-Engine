@@ -41,6 +41,9 @@ public final class MoneyUtils {
     }
 
     public static String formatInr(long paise) {
+        if (paise < 0) {
+            return "-₹" + paiseToDecimalString(-paise);
+        }
         return "₹" + paiseToDecimalString(paise);
     }
 }

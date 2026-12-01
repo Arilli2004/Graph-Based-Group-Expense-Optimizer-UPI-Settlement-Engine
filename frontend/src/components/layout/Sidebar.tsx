@@ -16,15 +16,15 @@ import {
 export const NAV_ITEMS = [
   { to: "/app", label: "Dashboard", icon: LayoutDashboard, end: true },
   { to: "/app/groups", label: "Groups & Expenses", icon: Users, end: false },
-  { to: "/app/graph", label: "Graph Intelligence", icon: Network, end: false },
-  { to: "/app/settlements", label: "Settlements & UPI", icon: ArrowLeftRight, end: false },
-  { to: "/app/analytics", label: "Analytics", icon: BarChart3, end: false },
-  { to: "/app/simulator", label: "What-If Simulator", icon: FlaskConical, end: false },
-  { to: "/app/ai/scanner", label: "AI Receipt OCR", icon: ScanLine, end: false },
-  { to: "/app/ai/assistant", label: "AI Assistant", icon: Bot, end: false },
-  { to: "/app/governance", label: "Fraud & Audit", icon: ShieldAlert, end: false },
-  { to: "/app/profile", label: "Profile", icon: UserCircle, end: false },
-  { to: "/app/settings", label: "Settings", icon: Settings, end: false },
+  { to: "/app/graph", label: "Graph Intelligence", icon: Network, end: true },
+  { to: "/app/settlements", label: "Settlements & UPI", icon: ArrowLeftRight, end: true },
+  { to: "/app/analytics", label: "Analytics", icon: BarChart3, end: true },
+  { to: "/app/simulator", label: "What-If Simulator", icon: FlaskConical, end: true },
+  { to: "/app/ai/scanner", label: "AI Receipt OCR", icon: ScanLine, end: true },
+  { to: "/app/ai/assistant", label: "AI Assistant", icon: Bot, end: true },
+  { to: "/app/governance", label: "Fraud & Audit", icon: ShieldAlert, end: true },
+  { to: "/app/profile", label: "Profile", icon: UserCircle, end: true },
+  { to: "/app/settings", label: "Settings", icon: Settings, end: true },
 ];
 
 export function Sidebar() {

@@ -10,6 +10,8 @@ import com.splitgraph.model.Expense;
 import com.splitgraph.model.ExpenseCategory;
 import com.splitgraph.model.ExpenseGroup;
 import com.splitgraph.model.ExpenseStatus;
+import com.splitgraph.model.PaymentStatus;
+import com.splitgraph.model.Settlement;
 import com.splitgraph.model.SettlementStrategyType;
 import com.splitgraph.model.SplitType;
 import com.splitgraph.model.User;
@@ -41,6 +43,13 @@ public class WhatIfSimulatorService {
     public SimulationResponse simulate(ExpenseGroup group,
                                        List<Expense> persistedExpenses,
                                        SimulationRequest request) {
+        return simulate(group, persistedExpenses, List.of(), request);
+    }
+
+    public SimulationResponse simulate(ExpenseGroup group,
+                                       List<Expense> persistedExpenses,
+                                       List<Settlement> confirmedSettlements,
+                                       SimulationRequest request) {
         SettlementStrategyType strategy = request.strategy() != null
                 ? request.strategy()
                 : SettlementStrategyType.GREEDY;
@@ -51,7 +60,8 @@ public class WhatIfSimulatorService {
                 .filter(e -> e.getStatus() == ExpenseStatus.ACTIVE)
                 .toList();
 
-        OptimizationResultV2 baseline = engine.optimizeV2(baselineMembers, baselineExpenses, strategy, true);
+        OptimizationResultV2 baseline = engine.optimizeV2(
+                baselineMembers, baselineExpenses, confirmedSettlements, strategy, true);
 
         // Build mutable in-memory simulation copy
         Map<Long, User> simUsersById = baselineMembers.stream()
@@ -215,7 +225,8 @@ public class WhatIfSimulatorService {
             }
         }
 
-        OptimizationResultV2 simulated = engine.optimizeV2(simUsersById.values(), simulatedExpenses, strategy, true);
+        OptimizationResultV2 simulated = engine.optimizeV2(
+                simUsersById.values(), simulatedExpenses, confirmedSettlements, strategy, true);
 
         return new SimulationResponse(
                 group.getId(),

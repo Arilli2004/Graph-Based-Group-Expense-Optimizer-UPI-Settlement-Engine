@@ -32,7 +32,7 @@ export function SettlementCard({
 }: SettlementCardProps) {
   const isPayer = settlement.payer.id === currentUserId;
   const isReceiver = settlement.receiver.id === currentUserId;
-  const isConfirmed = settlement.status === "CONFIRMED";
+  const isClosed = settlement.status === "CONFIRMED" || settlement.status === "FAILED";
 
   return (
     <article className="bg-card border border-line rounded-xl p-5 flex flex-col justify-between gap-4">
@@ -78,7 +78,7 @@ export function SettlementCard({
       )}
 
       <div className="flex flex-wrap items-center gap-2">
-        {!isConfirmed && isPayer && (
+        {!isClosed && isPayer && (
           <>
             <button
               type="button"
@@ -97,7 +97,7 @@ export function SettlementCard({
           </>
         )}
 
-        {!isConfirmed && isReceiver && settlement.status === "PAYMENT_REPORTED" && (
+        {!isClosed && isReceiver && settlement.status === "PAYMENT_REPORTED" && (
           <button
             type="button"
             onClick={() => onConfirm(settlement)}
@@ -107,7 +107,10 @@ export function SettlementCard({
           </button>
         )}
 
-        {!isConfirmed && (isPayer || isReceiver) && settlement.status !== "PENDING" && (
+        {!isClosed &&
+          (isPayer || isReceiver) &&
+          settlement.status !== "PENDING" &&
+          settlement.status !== "DISPUTED" && (
           <button
             type="button"
             onClick={() => onOpenDisputeModal(settlement)}

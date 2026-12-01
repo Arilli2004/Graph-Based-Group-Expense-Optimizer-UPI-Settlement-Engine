@@ -1,13 +1,11 @@
 export function formatPaise(paise: number | null | undefined): string {
   const safe = Number(paise ?? 0);
-  const rupees = safe / 100;
-  return (
-    "₹" +
-    rupees.toLocaleString("en-IN", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })
-  );
+  const rupees = Math.abs(safe) / 100;
+  const formatted = rupees.toLocaleString("en-IN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  return safe < 0 ? `-₹${formatted}` : `₹${formatted}`;
 }
 
 export function rupeesToPaise(rupees: number): number {

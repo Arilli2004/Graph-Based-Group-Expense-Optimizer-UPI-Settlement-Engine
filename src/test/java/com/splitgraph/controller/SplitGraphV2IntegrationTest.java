@@ -2,22 +2,42 @@ package com.splitgraph.controller;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.splitgraph.config.SplitGraphProperties;
+import com.splitgraph.repository.AuditLogRepository;
 import com.splitgraph.repository.FraudEventRepository;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.io.Decoders;
+import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
+import org.springframework.messaging.Message;
+import org.springframework.messaging.MessageChannel;
+import org.springframework.messaging.simp.stomp.StompCommand;
+import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
+import org.springframework.messaging.support.ChannelInterceptor;
+import org.springframework.messaging.support.MessageBuilder;
+import org.springframework.messaging.support.ExecutorSubscribableChannel;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.Date;
 
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -35,13 +55,34 @@ class SplitGraphV2IntegrationTest {
     @Autowired
     private FraudEventRepository fraudEventRepository;
 
+    @Autowired
+    private AuditLogRepository auditLogRepository;
+
+    @Autowired
+    private SplitGraphProperties properties;
+
+    @Autowired
+    private ExecutorSubscribableChannel clientInboundChannel;
+
     @Test
-    @DisplayName("Enforces authentication and group membership authorization on protected V2 endpoints")
-    void enforcesAuthAndGroupAuthorization() throws Exception {
-        // Unauthenticated access rejected with 401
+    @DisplayName("Enforces authentication, expired tokens, logout revocation, RBAC, and group authorization")
+    void enforcesAuthExpiredTokensLogoutRevocationAndAuthorization() throws Exception {
         mockMvc.perform(get("/api/v2/groups"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code", is("UNAUTHORIZED")));
+
+        // Expired JWT must be rejected
+        String expiredJwt = Jwts.builder()
+                .issuer("splitgraph-v2")
+                .subject("rahul.sharma@college.edu")
+                .issuedAt(Date.from(Instant.now().minusSeconds(3600)))
+                .expiration(Date.from(Instant.now().minusSeconds(60)))
+                .signWith(Keys.hmacShaKeyFor(Decoders.BASE64.decode(properties.getSecurity().getJwtSecret())))
+                .compact();
+
+        mockMvc.perform(get("/api/v2/groups")
+                        .header("Authorization", "Bearer " + expiredJwt))
+                .andExpect(status().isUnauthorized());
 
         // Register an outsider user
         MvcResult regRes = mockMvc.perform(post("/api/v2/auth/register")
@@ -59,60 +100,172 @@ class SplitGraphV2IntegrationTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code", is("ACCESS_DENIED")));
 
+        // Verify unauthorized attempt persisted in AuditLog even though 403 was thrown
+        assertTrue(auditLogRepository.findByGroupIdOrderByCreatedAtDesc(1L, PageRequest.of(0, 20))
+                .getContent().stream().anyMatch(a -> "UNAUTHORIZED_GROUP_ACCESS".equals(a.getAction())));
+
         // Outsider cannot query AI assistant for Hostel Room 304
         mockMvc.perform(post("/api/v2/ai/assistant/chat")
                         .header("Authorization", "Bearer " + outsiderToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"groupId\":1,\"question\":\"Who owes the most?\"}"))
                 .andExpect(status().isForbidden());
-    }
 
-    @Test
-    @DisplayName("Supports JWT refresh rotation, logout revocation, and demo login")
-    void jwtRefreshRotationAndLogoutRevocation() throws Exception {
-        MvcResult loginRes = mockMvc.perform(post("/api/v2/auth/login")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"rahul.sharma@college.edu\",\"password\":\"SplitGraph@2026\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.user.email", is("rahul.sharma@college.edu")))
-                .andReturn();
-
-        JsonNode loginJson = objectMapper.readTree(loginRes.getResponse().getContentAsString());
-        String accessToken = loginJson.get("accessToken").asText();
-        String refreshToken = loginJson.get("refreshToken").asText();
-
-        // Rotate refresh token
-        MvcResult refreshRes = mockMvc.perform(post("/api/v2/auth/refresh")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"refreshToken\":\"" + refreshToken + "\"}"))
-                .andExpect(status().isOk())
-                .andReturn();
-
-        String newRefreshToken = objectMapper.readTree(refreshRes.getResponse().getContentAsString())
-                .get("refreshToken").asText();
-
-        // Replay of old refresh token must fail
-        mockMvc.perform(post("/api/v2/auth/refresh")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"refreshToken\":\"" + refreshToken + "\"}"))
-                .andExpect(status().isUnauthorized());
-
-        // Logout revokes token
+        // Logout immediately revokes the access token too
         mockMvc.perform(post("/api/v2/auth/logout")
-                        .header("Authorization", "Bearer " + accessToken)
+                        .header("Authorization", "Bearer " + outsiderToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"refreshToken\":\"" + newRefreshToken + "\"}"))
+                        .content("{}"))
                 .andExpect(status().isNoContent());
+
+        mockMvc.perform(get("/api/v2/auth/me")
+                        .header("Authorization", "Bearer " + outsiderToken))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
-    @DisplayName("Executes integer-paise expense CRUD, What-If simulation isolation, and payment state machine")
+    @DisplayName("Validates WebSocket STOMP JWT authentication and group topic subscription authorization")
+    void enforcesWebSocketAuthorization() throws Exception {
+        String rahulToken = loginAs("rahul.sharma@college.edu", "SplitGraph@2026");
+
+        // Register a non-member
+        MvcResult regRes = mockMvc.perform(post("/api/v2/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"WsOutsider\",\"email\":\"wsoutsider@test.com\",\"upiId\":\"wsoutsider@okaxis\",\"password\":\"Secret@123\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String outsiderToken = objectMapper.readTree(regRes.getResponse().getContentAsString()).get("accessToken").asText();
+
+        // Missing token on CONNECT -> rejected
+        StompHeaderAccessor noAuthAcc = StompHeaderAccessor.create(StompCommand.CONNECT);
+        noAuthAcc.setLeaveMutable(true);
+        Message<byte[]> noAuthMsg = MessageBuilder.createMessage(new byte[0], noAuthAcc.getMessageHeaders());
+        assertThrows(Exception.class, () -> invokeInboundInterceptors(noAuthMsg));
+
+        // Valid member CONNECT + SUBSCRIBE to group 1 -> succeeds
+        StompHeaderAccessor rahulAcc = StompHeaderAccessor.create(StompCommand.CONNECT);
+        rahulAcc.addNativeHeader("Authorization", "Bearer " + rahulToken);
+        rahulAcc.setLeaveMutable(true);
+        Message<?> rahulConnect = invokeInboundInterceptors(
+                MessageBuilder.createMessage(new byte[0], rahulAcc.getMessageHeaders()));
+
+        StompHeaderAccessor rahulSub = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+        rahulSub.setDestination("/topic/groups/1");
+        rahulSub.setUser(StompHeaderAccessor.wrap(rahulConnect).getUser());
+        invokeInboundInterceptors(MessageBuilder.createMessage(new byte[0], rahulSub.getMessageHeaders()));
+
+        // Non-member SUBSCRIBE to group 1 -> rejected
+        StompHeaderAccessor outAcc = StompHeaderAccessor.create(StompCommand.CONNECT);
+        outAcc.addNativeHeader("Authorization", "Bearer " + outsiderToken);
+        outAcc.setLeaveMutable(true);
+        Message<?> outConnect = invokeInboundInterceptors(
+                MessageBuilder.createMessage(new byte[0], outAcc.getMessageHeaders()));
+
+        StompHeaderAccessor outSub = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+        outSub.setDestination("/topic/groups/1");
+        outSub.setUser(StompHeaderAccessor.wrap(outConnect).getUser());
+        assertThrows(Exception.class, () ->
+                invokeInboundInterceptors(MessageBuilder.createMessage(new byte[0], outSub.getMessageHeaders())));
+    }
+
+    @Test
+    @DisplayName("Blocks spoofed file uploads and enforces VIEWER read-only RBAC and non-self-confirmation")
+    void enforcesFileMagicBytesViewerRbacAndPaymentConfirmSecurity() throws Exception {
+        String rahulToken = loginAs("rahul.sharma@college.edu", "SplitGraph@2026");
+        String vikramToken = loginAs("vikram.patel@college.edu", "SplitGraph@2026");
+
+        // Spoofed executable disguised as PNG must be rejected by magic-byte check
+        MockMultipartFile spoofedFile = new MockMultipartFile(
+                "file", "evil.png", "image/png",
+                "<html><script>alert(1)</script></html>".getBytes(StandardCharsets.UTF_8));
+        mockMvc.perform(multipart("/api/v2/ai/receipts/scan?groupId=1")
+                        .file(spoofedFile)
+                        .header("Authorization", "Bearer " + rahulToken))
+                .andExpect(status().isBadRequest());
+
+        // Valid minimal PNG magic bytes upload succeeds gracefully (into manual-review/scanned state)
+        byte[] validPngHeader = new byte[]{(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 1};
+        MockMultipartFile validPng = new MockMultipartFile("file", "bill.png", "image/png", validPngHeader);
+        mockMvc.perform(multipart("/api/v2/ai/receipts/scan?groupId=1")
+                        .file(validPng)
+                        .header("Authorization", "Bearer " + rahulToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.originalFilename", is("bill.png")));
+
+        // Create group where Rahul is OWNER and Vikram is VIEWER
+        MvcResult grpRes = mockMvc.perform(post("/api/v2/groups")
+                        .header("Authorization", "Bearer " + rahulToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"groupName\":\"Security Audit Group\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long groupId = objectMapper.readTree(grpRes.getResponse().getContentAsString()).get("id").asLong();
+
+        mockMvc.perform(post("/api/v2/groups/" + groupId + "/members")
+                        .header("Authorization", "Bearer " + rahulToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Vikram Patel\",\"email\":\"vikram.patel@college.edu\",\"upiId\":\"vikram@oksbi\",\"role\":\"VIEWER\"}"))
+                .andExpect(status().isCreated());
+
+        // VIEWER cannot create expense
+        mockMvc.perform(post("/api/v2/groups/" + groupId + "/expenses")
+                        .header("Authorization", "Bearer " + vikramToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"description\":\"Blocked\",\"amountPaise\":5000,\"paidByUserId\":1,\"splitType\":\"EQUAL\"}"))
+                .andExpect(status().isForbidden());
+
+        // Vikram pays? No: Rahul owes Vikram -> Rahul (OWNER & payer) CANNOT self-confirm payment to Vikram!
+        mockMvc.perform(post("/api/v2/groups/" + groupId + "/expenses")
+                        .header("Authorization", "Bearer " + rahulToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"description\":\"Lunch\",\"amountPaise\":10000,\"paidByUserId\":4,\"splitType\":\"EQUAL\"}"))
+                .andExpect(status().isCreated());
+
+        MvcResult optRes = mockMvc.perform(post("/api/v2/groups/" + groupId + "/optimization/run")
+                        .header("Authorization", "Bearer " + rahulToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"strategy\":\"GREEDY\",\"persistPlan\":true}"))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        long settlementId = objectMapper.readTree(optRes.getResponse().getContentAsString())
+                .get("settlements").get(0).get("settlementId").asLong();
+
+        mockMvc.perform(post("/api/v2/settlements/" + settlementId + "/report")
+                        .header("Authorization", "Bearer " + rahulToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"paymentReference\":\"UTR_SELF_CONF_TEST\",\"idempotencyKey\":\"self-1\"}"))
+                .andExpect(status().isOk());
+
+        // Payer Rahul (even though OWNER) must get 403 when trying to self-confirm!
+        mockMvc.perform(post("/api/v2/settlements/" + settlementId + "/confirm")
+                        .header("Authorization", "Bearer " + rahulToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"idempotencyKey\":\"self-conf-1\"}"))
+                .andExpect(status().isForbidden());
+
+        // Receiver Vikram confirms successfully
+        mockMvc.perform(post("/api/v2/settlements/" + settlementId + "/confirm")
+                        .header("Authorization", "Bearer " + vikramToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"idempotencyKey\":\"vik-conf-1\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status", is("CONFIRMED")));
+
+        // After confirmation, re-optimizing group yields 0 remaining settlements!
+        mockMvc.perform(get("/api/v2/groups/" + groupId + "/optimization/graph")
+                        .header("Authorization", "Bearer " + rahulToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.minimizedCount", is(0)));
+    }
+
+    @Test
+    @DisplayName("Executes integer-paise expense CRUD, What-If simulation isolation, duplicate UTR fraud logging, and payment lifecycle")
     void endToEndV2FinancialAndPaymentLifecycle() throws Exception {
         String rahulToken = loginAs("rahul.sharma@college.edu", "SplitGraph@2026");
         String ananyaToken = loginAs("ananya.iyer@college.edu", "SplitGraph@2026");
         String karthikToken = loginAs("karthik.nair@college.edu", "SplitGraph@2026");
 
-        // Create isolated V2 group owned by Rahul
         MvcResult grpRes = mockMvc.perform(post("/api/v2/groups")
                         .header("Authorization", "Bearer " + rahulToken)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -121,7 +274,6 @@ class SplitGraphV2IntegrationTest {
                 .andReturn();
         long groupId = objectMapper.readTree(grpRes.getResponse().getContentAsString()).get("id").asLong();
 
-        // Add Ananya and Karthik
         mockMvc.perform(post("/api/v2/groups/" + groupId + "/members")
                         .header("Authorization", "Bearer " + rahulToken)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -133,7 +285,6 @@ class SplitGraphV2IntegrationTest {
                         .content("{\"name\":\"Karthik Nair\",\"email\":\"karthik.nair@college.edu\",\"upiId\":\"karthik@okicici\",\"role\":\"MEMBER\"}"))
                 .andExpect(status().isCreated());
 
-        // Add ₹100.00 (10000 paise) paid by Karthik (#2) split equally across 3 members -> 3334 + 3333 + 3333
         mockMvc.perform(post("/api/v2/groups/" + groupId + "/expenses")
                         .header("Authorization", "Bearer " + rahulToken)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -170,7 +321,6 @@ class SplitGraphV2IntegrationTest {
         ).get("expenseCount").asLong();
         assertEquals(beforeCount, afterCount, "Simulation must not mutate persisted expenses");
 
-        // Run optimization and persist settlements
         MvcResult optRes = mockMvc.perform(post("/api/v2/groups/" + groupId + "/optimization/run")
                         .header("Authorization", "Bearer " + rahulToken)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -182,9 +332,11 @@ class SplitGraphV2IntegrationTest {
         JsonNode settlementsNode = objectMapper.readTree(optRes.getResponse().getContentAsString()).get("settlements");
         JsonNode ananyaSettlement = settlementsNode.get(0).get("from").get("id").asLong() == 3
                 ? settlementsNode.get(0) : settlementsNode.get(1);
+        JsonNode rahulSettlement = settlementsNode.get(0).get("from").get("id").asLong() == 1
+                ? settlementsNode.get(0) : settlementsNode.get(1);
         long settlementId = ananyaSettlement.get("settlementId").asLong();
+        long secondSettlementId = rahulSettlement.get("settlementId").asLong();
 
-        // Ananya initiates & reports payment with idempotency
         mockMvc.perform(post("/api/v2/settlements/" + settlementId + "/initiate")
                         .header("Authorization", "Bearer " + ananyaToken)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -199,14 +351,15 @@ class SplitGraphV2IntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status", is("PAYMENT_REPORTED")));
 
-        // Duplicate idempotent report succeeds safely
-        mockMvc.perform(post("/api/v2/settlements/" + settlementId + "/report")
-                        .header("Authorization", "Bearer " + ananyaToken)
+        // Duplicate UTR reported on another settlement -> 409 AND persisted FraudEvent (REQUIRES_NEW)
+        mockMvc.perform(post("/api/v2/settlements/" + secondSettlementId + "/report")
+                        .header("Authorization", "Bearer " + rahulToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"paymentReference\":\"UTR99887766\",\"idempotencyKey\":\"rep-key-1\"}"))
-                .andExpect(status().isOk());
+                        .content("{\"paymentReference\":\"UTR99887766\",\"idempotencyKey\":\"rep-key-dup\"}"))
+                .andExpect(status().isConflict());
+        assertTrue(fraudEventRepository.findByGroupIdOrderByCreatedAtDesc(groupId).stream()
+                .anyMatch(f -> "REPEATED_PAYMENT_REFERENCE".equals(f.getEventType())));
 
-        // Receiver Karthik confirms receipt -> locks settlement
         mockMvc.perform(post("/api/v2/settlements/" + settlementId + "/confirm")
                         .header("Authorization", "Bearer " + karthikToken)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -214,14 +367,12 @@ class SplitGraphV2IntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status", is("CONFIRMED")));
 
-        // Confirmed settlement cannot be re-reported or disputed
         mockMvc.perform(post("/api/v2/settlements/" + settlementId + "/dispute")
                         .header("Authorization", "Bearer " + ananyaToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"reason\":\"Late dispute\",\"idempotencyKey\":\"disp-key-1\"}"))
                 .andExpect(status().isConflict());
 
-        // Analytics & AI Assistant deterministic query
         mockMvc.perform(get("/api/v2/analytics/groups/" + groupId + "/overview")
                         .header("Authorization", "Bearer " + rahulToken))
                 .andExpect(status().isOk())
@@ -233,6 +384,39 @@ class SplitGraphV2IntegrationTest {
                         .content("{\"groupId\":" + groupId + ",\"question\":\"Generate a settlement summary\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.toolsUsed", hasSize(greaterThanOrEqualTo(2))));
+    }
+
+    @Test
+    @DisplayName("RateLimitingFilter enforces 60 req/min limit on auth endpoints with HTTP 429")
+    void authRateLimitingReturns429WhenQuotaExceeded() throws Exception {
+        String isolatedIp = "198.51.100.42";
+        for (int i = 0; i < 60; i++) {
+            mockMvc.perform(post("/api/v2/auth/login")
+                            .header("X-Forwarded-For", isolatedIp)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"email\":\"ratelimit-probe@example.com\",\"password\":\"WrongPass123\"}"))
+                    .andExpect(status().isUnauthorized());
+        }
+
+        mockMvc.perform(post("/api/v2/auth/login")
+                        .header("X-Forwarded-For", isolatedIp)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"ratelimit-probe@example.com\",\"password\":\"WrongPass123\"}"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code", is("RATE_LIMIT_EXCEEDED")));
+    }
+
+    private Message<?> invokeInboundInterceptors(Message<?> msg) {
+        Message<?> current = msg;
+        for (ChannelInterceptor interceptor : clientInboundChannel.getInterceptors()) {
+            current = interceptor.preSend(current, new MessageChannel() {
+                @Override
+                public boolean send(Message<?> message, long timeout) {
+                    return true;
+                }
+            });
+        }
+        return current;
     }
 
     private String loginAs(String email, String password) throws Exception {

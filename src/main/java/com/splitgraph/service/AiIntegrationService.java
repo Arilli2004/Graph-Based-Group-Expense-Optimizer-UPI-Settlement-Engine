@@ -21,19 +21,24 @@ import com.splitgraph.model.AiMessage;
 import com.splitgraph.model.Expense;
 import com.splitgraph.model.ExpenseCategory;
 import com.splitgraph.model.ExpenseGroup;
+import com.splitgraph.model.PaymentStatus;
 import com.splitgraph.model.Receipt;
 import com.splitgraph.model.ReceiptItem;
 import com.splitgraph.model.ReceiptStatus;
+import com.splitgraph.model.Settlement;
 import com.splitgraph.model.User;
 import com.splitgraph.repository.AiConversationRepository;
 import com.splitgraph.repository.AiMessageRepository;
 import com.splitgraph.repository.ExpenseGroupRepository;
 import com.splitgraph.repository.ExpenseRepository;
 import com.splitgraph.repository.ReceiptRepository;
+import com.splitgraph.repository.SettlementRepository;
 import com.splitgraph.repository.UserRepository;
 import com.splitgraph.security.GroupAuthorizationService;
 import com.splitgraph.security.UserPrincipal;
 import com.splitgraph.util.MoneyUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -66,6 +71,7 @@ import java.util.regex.Pattern;
 @Service
 public class AiIntegrationService {
 
+    private static final Logger log = LoggerFactory.getLogger(AiIntegrationService.class);
     private static final Set<String> ALLOWED_CONTENT_TYPES = Set.of(
             "image/png", "image/jpeg", "image/jpg", "image/webp", "application/pdf"
     );
@@ -78,6 +84,7 @@ public class AiIntegrationService {
     private final AiMessageRepository messageRepository;
     private final ExpenseGroupRepository groupRepository;
     private final ExpenseRepository expenseRepository;
+    private final SettlementRepository settlementRepository;
     private final UserRepository userRepository;
     private final GroupAuthorizationService authorizationService;
     private final FraudDetectionService fraudDetectionService;
@@ -93,6 +100,7 @@ public class AiIntegrationService {
                                 AiMessageRepository messageRepository,
                                 ExpenseGroupRepository groupRepository,
                                 ExpenseRepository expenseRepository,
+                                SettlementRepository settlementRepository,
                                 UserRepository userRepository,
                                 GroupAuthorizationService authorizationService,
                                 FraudDetectionService fraudDetectionService,
@@ -107,6 +115,7 @@ public class AiIntegrationService {
         this.messageRepository = messageRepository;
         this.groupRepository = groupRepository;
         this.expenseRepository = expenseRepository;
+        this.settlementRepository = settlementRepository;
         this.userRepository = userRepository;
         this.authorizationService = authorizationService;
         this.fraudDetectionService = fraudDetectionService;
@@ -120,14 +129,7 @@ public class AiIntegrationService {
     @Transactional
     public ReceiptScanResponse scanReceipt(Long groupId, MultipartFile file, UserPrincipal principal) {
         authorizationService.requireWriteAccess(groupId, principal);
-        validateUploadedFile(file);
-
-        byte[] bytes;
-        try {
-            bytes = file.getBytes();
-        } catch (Exception e) {
-            throw new BadRequestException("Unable to read uploaded receipt file");
-        }
+        byte[] bytes = validateAndReadUploadedFile(file);
 
         String sha256 = sha256Hex(bytes);
         User uploader = userRepository.getReferenceById(principal.getId());
@@ -167,9 +169,9 @@ public class AiIntegrationService {
             validateOcrTotals(receipt, warnings);
             receipt.setStatus(ReceiptStatus.SCANNED);
         } catch (Exception ex) {
+            log.warn("OCR extraction fallback for receipt {}: {}", receipt.getId(), ex.getMessage());
             receipt.setStatus(ReceiptStatus.FAILED);
-            warnings.add("AI OCR service unavailable or unable to extract fields: " + ex.getMessage()
-                    + ". Enter or verify receipt fields manually before approval.");
+            warnings.add("AI OCR service is currently unavailable or could not extract fields. Enter or verify receipt fields manually before approval.");
         }
 
         receipt.setValidationWarnings(toJson(warnings));
@@ -206,6 +208,9 @@ public class AiIntegrationService {
 
         if (receipt.getStatus() == ReceiptStatus.APPROVED && receipt.getApprovedExpenseId() != null) {
             throw new BadRequestException("Receipt has already been approved into expense #" + receipt.getApprovedExpenseId());
+        }
+        if (receipt.getStatus() == ReceiptStatus.REJECTED) {
+            throw new BadRequestException("Rejected receipt cannot be approved");
         }
 
         CreateExpenseV2Request expenseReq = new CreateExpenseV2Request(
@@ -308,9 +313,18 @@ public class AiIntegrationService {
         Map<String, Object> data = new LinkedHashMap<>();
 
         List<Expense> expenses = expenseRepository.findByGroupIdWithDetails(group.getId());
-        Map<User, Long> balancesPaise = simplifierEngine.computeNetBalancesPaise(group.getMembers(), expenses);
+        List<Settlement> confirmed = settlementRepository.findByGroupIdAndStatusWithUsers(group.getId(), PaymentStatus.CONFIRMED);
+        Map<User, Long> balancesPaise = simplifierEngine.computeNetBalancesPaise(group.getMembers(), expenses, confirmed);
         OverviewAnalyticsResponse analytics = analyticsService.getGroupAnalytics(group.getId(), null, null);
-        var simplify = simplifierEngine.simplify(group.getId(), group.getGroupName(), group.getMembers(), expenses);
+        var optResult = simplifierEngine.optimizeV2(
+                group.getMembers(), expenses, confirmed, com.splitgraph.model.SettlementStrategyType.GREEDY, false);
+        List<com.splitgraph.dto.TransactionDto> activeTransactions = optResult.transfers().stream()
+                .map(tx -> new com.splitgraph.dto.TransactionDto(
+                        com.splitgraph.dto.UserDto.from(tx.from()),
+                        com.splitgraph.dto.UserDto.from(tx.to()),
+                        MoneyUtils.paiseToRupees(tx.amountPaise()),
+                        simplifierEngine.generateUpiDeepLink(tx.to(), tx.amountPaise(), null)))
+                .toList();
 
         tools.add("compute_net_balances");
         List<Map<String, Object>> balanceRows = balancesPaise.entrySet().stream()
@@ -332,8 +346,8 @@ public class AiIntegrationService {
         data.put("monthlyTrends", analytics.monthlyTrends());
 
         tools.add("get_settlement_plan");
-        data.put("simplifiedTransactions", simplify.simplifiedTransactions());
-        data.put("detectedCycles", simplify.detectedCycles());
+        data.put("simplifiedTransactions", activeTransactions);
+        data.put("detectedCycles", optResult.detectedCycles());
 
         Matcher matcher = AMOUNT_FILTER_PATTERN.matcher(question);
         if (matcher.find()) {
@@ -461,7 +475,7 @@ public class AiIntegrationService {
         return new RestTemplate(factory);
     }
 
-    private void validateUploadedFile(MultipartFile file) {
+    private byte[] validateAndReadUploadedFile(MultipartFile file) {
         if (file == null || file.isEmpty()) {
             throw new BadRequestException("Receipt file is required");
         }
@@ -472,6 +486,37 @@ public class AiIntegrationService {
         if (!ALLOWED_CONTENT_TYPES.contains(ct)) {
             throw new BadRequestException("Unsupported file type '" + ct + "'. Allowed: PNG, JPG, WEBP, PDF");
         }
+        byte[] bytes;
+        try {
+            bytes = file.getBytes();
+        } catch (Exception e) {
+            throw new BadRequestException("Unable to read uploaded receipt file");
+        }
+        if (!matchesMagicBytes(ct, bytes)) {
+            throw new BadRequestException("File content signature does not match declared MIME type '" + ct + "'");
+        }
+        return bytes;
+    }
+
+    private boolean matchesMagicBytes(String contentType, byte[] bytes) {
+        if (bytes.length < 4) {
+            return false;
+        }
+        if ("application/pdf".equals(contentType)) {
+            return bytes[0] == '%' && bytes[1] == 'P' && bytes[2] == 'D' && bytes[3] == 'F';
+        }
+        if ("image/png".equals(contentType)) {
+            return (bytes[0] & 0xFF) == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G';
+        }
+        if ("image/jpeg".equals(contentType) || "image/jpg".equals(contentType)) {
+            return (bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xD8 && (bytes[2] & 0xFF) == 0xFF;
+        }
+        if ("image/webp".equals(contentType)) {
+            return bytes.length >= 12
+                    && bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F'
+                    && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P';
+        }
+        return false;
     }
 
     private void validateOcrTotals(Receipt receipt, List<String> warnings) {

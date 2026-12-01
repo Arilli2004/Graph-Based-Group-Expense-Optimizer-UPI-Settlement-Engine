@@ -60,6 +60,7 @@ export function AppRoutes() {
       >
         <Route index element={<DashboardPage />} />
         <Route path="groups" element={<GroupsPage />} />
+        <Route path="groups/:groupId" element={<GroupsPage />} />
         <Route path="graph" element={<GraphIntelligencePage />} />
         <Route path="settlements" element={<SettlementsPage />} />
         <Route path="analytics" element={<AnalyticsPage />} />
