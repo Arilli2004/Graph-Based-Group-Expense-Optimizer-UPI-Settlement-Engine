@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SplitGraph — Graph-Based Group Expense Optimizer &amp; UPI Settlement Engine</title>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace']
+                    }
+                }
+            }
+        };
+    </script>
+    <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body class="bg-slate-50 text-slate-900 font-sans antialiased min-h-screen flex flex-col">
+
+    <!-- Top Navigation Bar -->
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap items-center justify-between gap-4">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm" aria-hidden="true">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                        <circle cx="6" cy="6" r="2.5"></circle>
+                        <circle cx="18" cy="6" r="2.5"></circle>
+                        <circle cx="12" cy="18" r="2.5"></circle>
+                        <path stroke-linecap="round" d="M8.2 7.2 15.8 6M7.2 8.2l3.8 7.6M16.8 8.2l-3.8 7.6"></path>
+                    </svg>
+                </div>
+                <div>
+                    <div class="flex items-center gap-2">
+                        <h1 class="text-lg font-bold tracking-tight text-slate-900">SplitGraph</h1>
+                        <span class="hidden sm:inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium bg-indigo-50 text-indigo-700 border border-indigo-100">
+                            Cash-Flow Optimizer
+                        </span>
+                    </div>
+                    <p class="text-xs text-slate-500">Directed Debt Graph Simplifier &amp; One-Tap UPI Engine</p>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2.5 flex-wrap">
+                <label for="groupSelect" class="sr-only">Active Expense Group</label>
+                <select id="groupSelect"
+                        class="bg-white border border-slate-300 text-slate-900 text-sm font-medium rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 min-w-[200px]">
+                    <option value="">Loading groups...</option>
+                </select>
+
+                <button id="openNewGroupBtn" type="button"
+                        class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-sm font-semibold bg-indigo-600 text-white hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 transition-colors">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15"></path>
+                    </svg>
+                    New Group
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Toast Notification Banner -->
+    <div id="toastContainer" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm" aria-live="polite"></div>
+
+    <main class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-1 space-y-6">
+
+        <!-- KPI Summary Strip -->
+        <section aria-label="Optimization Summary" class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
+                <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Total Group Spend</p>
+                <p id="kpiTotalSpend" class="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900">₹0.00</p>
+                <p id="kpiExpenseCount" class="mt-0.5 text-xs text-slate-500">0 recorded expenses</p>
+            </div>
+            <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
+                <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Before (Raw Edges)</p>
+                <p id="kpiRawEdges" class="mt-1 text-2xl font-bold font-mono tabular-nums text-rose-600">0</p>
+                <p class="mt-0.5 text-xs text-slate-500">Pairwise debt links</p>
+            </div>
+            <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
+                <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">After (Min Transfers)</p>
+                <p id="kpiSimplifiedEdges" class="mt-1 text-2xl font-bold font-mono tabular-nums text-emerald-600">0</p>
+                <p class="mt-0.5 text-xs text-slate-500">Via Dual Max-Heaps</p>
+            </div>
+            <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
+                <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Transfers Saved</p>
+                <p id="kpiSavedCount" class="mt-1 text-2xl font-bold font-mono tabular-nums text-indigo-600">0</p>
+                <p id="kpiCycleCount" class="mt-0.5 text-xs text-slate-500">0 circular cycles detected</p>
+            </div>
+        </section>
+
+        <!-- Main Workbench -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+            <!-- Left Column: Members & Add Expense -->
+            <aside class="lg:col-span-4 space-y-6">
+
+                <!-- Group Members & Net Balances Card -->
+                <section class="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+                    <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+                        <div>
+                            <h2 class="text-base font-semibold text-slate-900">Group Members</h2>
+                            <p class="text-xs text-slate-500">Net balance &amp; UPI handles</p>
+                        </div>
+                        <span id="memberCountBadge" class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 font-mono">0</span>
+                    </div>
+
+                    <ul id="membersList" class="divide-y divide-slate-100 max-h-72 overflow-y-auto">
+                        <li class="p-4 text-sm text-slate-500 text-center">Select or create a group to view members.</li>
+                    </ul>
+
+                    <!-- Add Member Form -->
+                    <form id="addMemberForm" class="p-4 bg-slate-50 border-t border-slate-200 space-y-3">
+                        <p class="text-xs font-semibold text-slate-700 uppercase tracking-wider">Add Member</p>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5">
+                            <div>
+                                <label for="memberName" class="sr-only">Full Name</label>
+                                <input id="memberName" type="text" required maxlength="100"
+                                       placeholder="Full name (e.g. Priya Verma)"
+                                       class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                            </div>
+                            <div>
+                                <label for="memberUpi" class="sr-only">UPI ID</label>
+                                <input id="memberUpi" type="text" required
+                                       placeholder="UPI ID (e.g. priya@okaxis)"
+                                       class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                            </div>
+                            <div>
+                                <label for="memberEmail" class="sr-only">Email (optional)</label>
+                                <input id="memberEmail" type="email" maxlength="150"
+                                       placeholder="Email (optional)"
+                                       class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                            </div>
+                        </div>
+                        <button type="submit"
+                                class="w-full py-2 px-3 rounded-lg text-sm font-semibold bg-slate-900 text-white hover:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900 focus:ring-offset-1 transition-colors">
+                            Add Friend to Group
+                        </button>
+                    </form>
+                </section>
+
+                <!-- Add Expense Card -->
+                <section class="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+                    <div class="px-5 py-4 border-b border-slate-200">
+                        <h2 class="text-base font-semibold text-slate-900">Add Expense</h2>
+                        <p class="text-xs text-slate-500">Updates debt graph &amp; UPI settlements live</p>
+                    </div>
+
+                    <form id="addExpenseForm" class="p-5 space-y-4">
+                        <div>
+                            <label for="expenseDesc" class="block text-xs font-medium text-slate-700 mb-1">Description</label>
+                            <input id="expenseDesc" type="text" required maxlength="200"
+                                   placeholder="e.g. Mess dinner, Cab to station"
+                                   class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label for="expenseAmount" class="block text-xs font-medium text-slate-700 mb-1">Amount (INR)</label>
+                                <div class="relative">
+                                    <span class="absolute left-3 top-2 text-sm text-slate-500 font-mono">₹</span>
+                                    <input id="expenseAmount" type="number" step="0.01" min="0.01" required
+                                           placeholder="0.00"
+                                           class="w-full rounded-lg border border-slate-300 pl-7 pr-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                                </div>
+                            </div>
+                            <div>
+                                <label for="expensePayer" class="block text-xs font-medium text-slate-700 mb-1">Paid By</label>
+                                <select id="expensePayer" required
+                                        class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                                </select>
+                            </div>
+                        </div>
+
+                        <!-- Split Type Segmented Control -->
+                        <div>
+                            <span class="block text-xs font-medium text-slate-700 mb-1.5">Split Method</span>
+                            <div class="grid grid-cols-2 p-1 bg-slate-100 rounded-lg border border-slate-200" role="radiogroup" aria-label="Split Method">
+                                <button type="button" id="splitEqualBtn" data-split="EQUAL"
+                                        class="split-toggle-btn py-1.5 text-xs font-semibold rounded-md bg-white text-slate-900 shadow-xs transition-all">
+                                    Split Equally
+                                </button>
+                                <button type="button" id="splitExactBtn" data-split="EXACT"
+                                        class="split-toggle-btn py-1.5 text-xs font-semibold rounded-md text-slate-600 hover:text-slate-900 transition-all">
+                                    Exact Amounts
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Dynamic Split Inputs -->
+                        <div id="splitParticipantsContainer" class="space-y-2"></div>
+
+                        <div id="exactSplitValidationRow" class="hidden text-xs font-mono flex items-center justify-between px-2.5 py-1.5 rounded-md bg-slate-50 border border-slate-200">
+                            <span class="text-slate-600">Allocated sum:</span>
+                            <span id="exactSplitSumStatus" class="font-semibold text-slate-900">₹0.00 / ₹0.00</span>
+                        </div>
+
+                        <button type="submit"
+                                class="w-full py-2.5 px-4 rounded-lg text-sm font-semibold bg-indigo-600 text-white hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 transition-colors">
+                            Record Expense &amp; Recompute Graph
+                        </button>
+                    </form>
+                </section>
+            </aside>
+
+            <!-- Right Column: Graph Visualizer, Settlement Cards & Expense History -->
+            <div class="lg:col-span-8 space-y-6">
+
+                <!-- Before vs. After Interactive Graph Visualizer -->
+                <section class="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+                    <div class="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                            <h2 class="text-base font-semibold text-slate-900">Before vs. After Debt Graph</h2>
+                            <p class="text-xs text-slate-500">Interactive Vis.js topology — drag nodes or hover edges for exact amounts</p>
+                        </div>
+
+                        <div class="inline-flex p-1 bg-slate-100 rounded-lg border border-slate-200" role="group" aria-label="Graph View Mode">
+                            <button type="button" data-graph-mode="split"
+                                    class="graph-mode-btn px-2.5 py-1 text-xs font-semibold rounded-md bg-white text-slate-900 shadow-xs">
+                                Side-by-Side
+                            </button>
+                            <button type="button" data-graph-mode="before"
+                                    class="graph-mode-btn px-2.5 py-1 text-xs font-semibold rounded-md text-slate-600 hover:text-slate-900">
+                                Before
+                            </button>
+                            <button type="button" data-graph-mode="after"
+                                    class="graph-mode-btn px-2.5 py-1 text-xs font-semibold rounded-md text-slate-600 hover:text-slate-900">
+                                After
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- DFS Circular Debt Alert -->
+                    <div id="cycleAlertBanner" class="hidden px-5 py-3 bg-rose-50 border-b border-rose-200 text-rose-900 text-xs sm:text-sm">
+                        <div class="flex items-start gap-2.5">
+                            <span class="mt-0.5 inline-flex items-center px-2 py-0.5 rounded font-mono text-[11px] font-semibold bg-rose-600 text-white shrink-0">
+                                DFS CYCLE
+                            </span>
+                            <div id="cycleAlertList" class="space-y-1"></div>
+                        </div>
+                    </div>
+
+                    <!-- Graph Panels -->
+                    <div id="graphsGrid" class="p-4 grid grid-cols-1 md:grid-cols-2 gap-4 bg-slate-50/50">
+                        <div id="beforeGraphCard" class="bg-white rounded-lg border border-slate-200 overflow-hidden">
+                            <div class="px-3.5 py-2.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+                                <span class="text-xs font-semibold text-slate-700">Before: Raw Debt Web</span>
+                                <span id="beforeEdgeBadge" class="text-[11px] font-mono px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">0 edges</span>
+                            </div>
+                            <div id="beforeGraphCanvas" class="graph-canvas"></div>
+                        </div>
+
+                        <div id="afterGraphCard" class="bg-white rounded-lg border border-slate-200 overflow-hidden">
+                            <div class="px-3.5 py-2.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+                                <span class="text-xs font-semibold text-slate-700">After: Min Cash-Flow Plan</span>
+                                <span id="afterEdgeBadge" class="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">0 transfers</span>
+                            </div>
+                            <div id="afterGraphCanvas" class="graph-canvas"></div>
+                        </div>
+                    </div>
+
+                    <!-- Legend -->
+                    <div class="px-5 py-2.5 bg-white border-t border-slate-200 flex flex-wrap items-center gap-4 text-xs text-slate-600">
+                        <span class="inline-flex items-center gap-1.5">
+                            <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span> Net Creditor (Receives)
+                        </span>
+                        <span class="inline-flex items-center gap-1.5">
+                            <span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span> Net Debtor (Pays)
+                        </span>
+                        <span class="inline-flex items-center gap-1.5">
+                            <span class="w-2.5 h-2.5 rounded-full bg-slate-400"></span> Settled (₹0)
+                        </span>
+                        <span class="inline-flex items-center gap-1.5">
+                            <span class="w-4 border-t-2 border-dashed border-rose-500"></span> Circular Debt Edge
+                        </span>
+                        <span class="inline-flex items-center gap-1.5">
+                            <span class="w-4 border-t-2 border-indigo-600"></span> Minimized UPI Transfer
+                        </span>
+                    </div>
+                </section>
+
+                <!-- Simplified Settlement Cards & UPI Pay -->
+                <section class="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+                    <div class="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h2 class="text-base font-semibold text-slate-900">Minimum Settlement Transactions</h2>
+                            <p class="text-xs text-slate-500">Pay instantly via any UPI app (GPay, PhonePe, Paytm, BHIM) or scan QR</p>
+                        </div>
+                        <span class="text-xs font-mono text-indigo-700 bg-indigo-50 border border-indigo-100 px-2.5 py-1 rounded-md">
+                            O(N log N) Greedy Heap
+                        </span>
+                    </div>
+
+                    <div id="settlementCardsContainer" class="p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <p class="text-sm text-slate-500 col-span-full text-center py-6">Loading settlement plan...</p>
+                    </div>
+                </section>
+
+                <!-- Raw Expense Ledger -->
+                <section class="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+                    <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+                        <div>
+                            <h2 class="text-base font-semibold text-slate-900">Expense Ledger</h2>
+                            <p class="text-xs text-slate-500">All recorded shared bills in this group</p>
+                        </div>
+                        <span id="ledgerCountBadge" class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 font-mono">0</span>
+                    </div>
+
+                    <div id="expensesListContainer" class="divide-y divide-slate-100">
+                        <p class="p-6 text-sm text-slate-500 text-center">No expenses recorded yet.</p>
+                    </div>
+                </section>
+
+            </div>
+        </div>
+    </main>
+
+    <!-- New Group Modal -->
+    <div id="newGroupModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="newGroupModalTitle">
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-6 space-y-4">
+            <div class="flex items-center justify-between">
+                <h3 id="newGroupModalTitle" class="text-lg font-bold text-slate-900">Create Expense Group</h3>
+                <button type="button" id="closeNewGroupModalBtn" class="text-slate-400 hover:text-slate-600 p-1 rounded-lg" aria-label="Close modal">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12"></path>
+                    </svg>
+                </button>
+            </div>
+            <form id="newGroupForm" class="space-y-4">
+                <div>
+                    <label for="newGroupName" class="block text-sm font-medium text-slate-700 mb-1">Group Name</label>
+                    <input id="newGroupName" type="text" required maxlength="120"
+                           placeholder="e.g. Goa Trip 2026 or Flat 4B"
+                           class="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                </div>
+                <div class="flex justify-end gap-2.5">
+                    <button type="button" id="cancelNewGroupBtn"
+                            class="px-4 py-2 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-100">
+                        Cancel
+                    </button>
+                    <button type="submit"
+                            class="px-4 py-2 rounded-lg text-sm font-semibold bg-indigo-600 text-white hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                        Create Group
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- UPI QR Code Modal -->
+    <div id="qrModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="qrModalTitle">
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-sm w-full p-6 text-center space-y-4">
+            <div class="flex items-center justify-between text-left">
+                <div>
+                    <h3 id="qrModalTitle" class="text-base font-bold text-slate-900">Scan &amp; Pay via UPI</h3>
+                    <p id="qrModalSubtitle" class="text-xs text-slate-500">Open GPay, PhonePe, Paytm, or BHIM</p>
+                </div>
+                <button type="button" id="closeQrModalBtn" class="text-slate-400 hover:text-slate-600 p-1 rounded-lg" aria-label="Close QR modal">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12"></path>
+                    </svg>
+                </button>
+            </div>
+
+            <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-col items-center justify-center gap-3">
+                <div id="qrCodeContainer" class="bg-white p-3 rounded-lg border border-slate-200"></div>
+                <div class="space-y-0.5">
+                    <p id="qrAmountDisplay" class="text-xl font-bold font-mono text-emerald-700"></p>
+                    <p id="qrReceiverUpi" class="text-xs font-mono text-slate-600"></p>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2">
+                <a id="qrOpenUpiAppLink" href="#"
+                   class="flex-1 py-2.5 px-3 rounded-lg text-sm font-semibold bg-emerald-600 text-white hover:bg-emerald-700 transition-colors">
+                    Open UPI App
+                </a>
+                <button type="button" id="qrCopyUriBtn"
+                        class="py-2.5 px-3 rounded-lg text-sm font-semibold border border-slate-300 text-slate-700 hover:bg-slate-50 transition-colors">
+                    Copy Link
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script src="/js/app.js"></script>
+</body>
+</html>
