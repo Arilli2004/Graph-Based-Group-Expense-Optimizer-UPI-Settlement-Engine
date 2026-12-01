@@ -32,11 +32,11 @@ Migrations live in `src/main/resources/db/migration/`:
 
 ## DSA Complexity & Bounds
 
-| Strategy | Algorithm | Time Complexity | Bounds / Guarantee |
+| Strategy | Algorithm | Time Complexity | Bounds / Fallback |
 |---|---|---|---|
-| `GREEDY` | Dual `PriorityQueue` Max-Heaps | $O(N \log N)$ | Heuristic, scales to thousands of members |
-| `EXACT` | Backtracking + Zero-Sum Pair Pruning | Worst-case exponential in $M$ | Proven exact minimum; bounded to $M \le 18$ non-zero members |
-| `BITMASK` | Bitmask DP Zero-Sum Subset Partition | $O(3^M)$ | Proven exact minimum ($M - K$); bounded to $M \le 16$ |
+| `GREEDY` | Dual `PriorityQueue` Max-Heaps | $O(N \log N)$ | Heuristic, scales cleanly (100+ members in ~13 ms) |
+| `EXACT` | Backtracking + Zero-Sum Pair Pruning | Bounded backtracking | Bounded to $M \le 18$ & `500k` search states; auto-falls back to `GREEDY` |
+| `BITMASK` | Bitmask DP Zero-Sum Subset Partition | $O(3^M)$ | Proven exact minimum ($M - K$); bounded to $M \le 16$; auto-falls back to `GREEDY` |
 | `CycleDetector` | 3-Color DFS + Recursion Stack | $O(V + E)$ | Surfaces circular debt paths & bottleneck paise |
 
 ---
@@ -45,6 +45,8 @@ Migrations live in `src/main/resources/db/migration/`:
 
 ### 1. Run via Docker Compose (Full Stack: PostgreSQL 16 + Redis 7 + AI Service + Backend + Frontend)
 
+Copy [.env.example](.env.example) to `.env` before production deployments and set strong `JWT_SECRET`, `DATABASE_PASSWORD`, and `AI_INTERNAL_TOKEN` values.
+
 ```bash
 docker compose up --build
 ```
@@ -52,7 +54,7 @@ docker compose up --build
 - **Backend API & Swagger:** http://localhost:8080/swagger-ui.html
 - **AI Microservice Health:** http://localhost:8000/health
 
-Detailed system diagrams, integer-paise financial invariants, security controls, and Flyway V1→V2 migration architecture are documented in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Full architecture topology, Mermaid database ER diagram, REST/STOMP API docs, measured DSA benchmarks, security controls, and `v2.0.0` release notes live in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ### 2. Local Development (Zero External DB Required)
 
@@ -78,6 +80,6 @@ cd ai-service && pip install -r requirements.txt && uvicorn app.main:app --port 
 
 ## Running Automated Tests
 
-- **Backend (JUnit 5 + MockMvc + Flyway + DSA Invariants):** `./mvnw test`
+- **Backend (JUnit 5 + MockMvc + Concurrency + Flyway + DSA Benchmarks):** `./mvnw clean verify` (Windows: `.\mvnw.cmd clean verify`)
 - **Frontend (Vitest + React Testing Library + TypeScript Build):** `cd frontend && npm test && npm run build`
-- **AI Microservice (Pytest):** `cd ai-service && pytest -v`
+- **AI Microservice (Pytest):** `cd ai-service && python -m pytest -v`

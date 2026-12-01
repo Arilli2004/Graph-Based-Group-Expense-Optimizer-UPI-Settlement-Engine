@@ -93,7 +93,7 @@ public class OptimizationServiceV2 {
 
         if (persistPlan) {
             // Supersede any stale PENDING/INITIATED settlements from earlier plans to prevent double-payment
-            for (Settlement stale : settlementRepository.findOpenPendingByGroupId(groupId)) {
+            for (Settlement stale : settlementRepository.findOpenPendingByGroupIdForUpdate(groupId)) {
                 stale.setStatus(PaymentStatus.FAILED);
                 stale.setDisputeReason("Superseded by newly generated settlement plan");
                 settlementRepository.save(stale);

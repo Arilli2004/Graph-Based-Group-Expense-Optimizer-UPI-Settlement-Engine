@@ -13,10 +13,22 @@ export function MonthlyChart({ data }: { data: OverviewAnalytics["monthlyTrends"
             <XAxis dataKey="month" stroke="#94a3b8" fontSize={12} />
             <YAxis stroke="#94a3b8" fontSize={12} tickFormatter={(v) => `₹${v}`} />
             <Tooltip
-              contentStyle={{ backgroundColor: "#172033", borderColor: "#23304a", borderRadius: "0.75rem" }}
+              contentStyle={{
+                backgroundColor: "#172033",
+                borderColor: "#23304a",
+                borderRadius: "0.75rem",
+                color: "#f8fafc",
+              }}
               formatter={(value: number) => [formatPaise(Math.round(value * 100)), "Total"]}
             />
-            <Area type="monotone" dataKey="totalRupees" stroke="#8b5cf6" fill="#6366f1" fillOpacity={0.25} />
+            <Area
+              type="monotone"
+              dataKey="totalRupees"
+              stroke="#8b5cf6"
+              fill="#6366f1"
+              fillOpacity={0.25}
+              animationDuration={300}
+            />
           </AreaChart>
         </ResponsiveContainer>
       </div>

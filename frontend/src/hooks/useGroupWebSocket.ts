@@ -20,10 +20,15 @@ export function useGroupWebSocket(groupId: number | null) {
 
     const client = new Client({
       brokerURL: wsUrl,
-      connectHeaders: {
-        Authorization: `Bearer ${session.accessToken}`,
+      beforeConnect: () => {
+        const latest = getStoredSession();
+        client.connectHeaders = latest?.accessToken
+          ? { Authorization: `Bearer ${latest.accessToken}` }
+          : {};
       },
       reconnectDelay: 5000,
+      heartbeatIncoming: 10000,
+      heartbeatOutgoing: 10000,
       onConnect: () => {
         client.subscribe(`/topic/groups/${groupId}`, (frame) => {
           try {
@@ -34,9 +39,13 @@ export function useGroupWebSocket(groupId: number | null) {
           } catch {
             // ignore non-JSON frame
           }
+          void queryClient.invalidateQueries({ queryKey: ["groups"] });
           void queryClient.invalidateQueries({ queryKey: ["group", groupId] });
           void queryClient.invalidateQueries({ queryKey: ["expenses", groupId] });
           void queryClient.invalidateQueries({ queryKey: ["optimization", groupId] });
+          void queryClient.invalidateQueries({ queryKey: ["analytics", groupId] });
+          void queryClient.invalidateQueries({ queryKey: ["audit", groupId] });
+          void queryClient.invalidateQueries({ queryKey: ["fraud"] });
           void queryClient.invalidateQueries({ queryKey: ["settlements"] });
           void queryClient.invalidateQueries({ queryKey: ["notifications"] });
         });

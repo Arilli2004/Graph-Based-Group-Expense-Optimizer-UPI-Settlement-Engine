@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class ExactSettlementStrategy implements SettlementStrategy {
 
     public static final int MAX_NON_ZERO_USERS = 18;
+    public static final int MAX_SEARCH_STATES = 500_000;
 
     @Override
     public SettlementStrategyType type() {
@@ -163,7 +164,11 @@ public class ExactSettlementStrategy implements SettlementStrategy {
             return;
         }
 
-        iterations.incrementAndGet();
+        if (iterations.incrementAndGet() > MAX_SEARCH_STATES) {
+            throw new BadRequestException(
+                    "Exact backtracking exceeded state budget (" + MAX_SEARCH_STATES
+                            + " states). Use GREEDY fallback for dense large graphs.");
+        }
         long currentBal = balances[idx];
         Set<Long> triedValues = new HashSet<>();
 

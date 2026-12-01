@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.splitgraph.config.SplitGraphProperties;
 import com.splitgraph.repository.AuditLogRepository;
 import com.splitgraph.repository.FraudEventRepository;
+import com.splitgraph.repository.NotificationRepository;
+import com.splitgraph.repository.PaymentRepository;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
@@ -28,7 +30,14 @@ import org.springframework.test.web.servlet.MvcResult;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.hasSize;
@@ -57,6 +66,12 @@ class SplitGraphV2IntegrationTest {
 
     @Autowired
     private AuditLogRepository auditLogRepository;
+
+    @Autowired
+    private NotificationRepository notificationRepository;
+
+    @Autowired
+    private PaymentRepository paymentRepository;
 
     @Autowired
     private SplitGraphProperties properties;
@@ -404,6 +419,161 @@ class SplitGraphV2IntegrationTest {
                         .content("{\"email\":\"ratelimit-probe@example.com\",\"password\":\"WrongPass123\"}"))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(jsonPath("$.code", is("RATE_LIMIT_EXCEEDED")));
+    }
+
+    @Test
+    @DisplayName("Refresh token rotation invalidates prior refresh tokens and blocks replay")
+    void enforcesRefreshTokenRotationAndReuseDetection() throws Exception {
+        MvcResult loginRes = mockMvc.perform(post("/api/v2/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"karthik.nair@college.edu\",\"password\":\"SplitGraph@2026\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String refresh1 = objectMapper.readTree(loginRes.getResponse().getContentAsString()).get("refreshToken").asText();
+
+        MvcResult rotateRes = mockMvc.perform(post("/api/v2/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"refreshToken\":\"" + refresh1 + "\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String refresh2 = objectMapper.readTree(rotateRes.getResponse().getContentAsString()).get("refreshToken").asText();
+
+        // Replaying old refresh1 must fail (401) AND revoke active tokens for that user
+        mockMvc.perform(post("/api/v2/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"refreshToken\":\"" + refresh1 + "\"}"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/api/v2/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"refreshToken\":\"" + refresh2 + "\"}"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("Handles concurrent expense submissions, dual STOMP sessions, and pessimistic locking on settlement confirm")
+    void handlesConcurrentExpensesAndConcurrentConfirmationsCleanly() throws Exception {
+        MvcResult regOwner = mockMvc.perform(post("/api/v2/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Conc Owner\",\"email\":\"conc.owner@test.com\",\"upiId\":\"concowner@okaxis\",\"password\":\"StrongPass@2026\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String ownerToken = objectMapper.readTree(regOwner.getResponse().getContentAsString()).get("accessToken").asText();
+        long ownerId = objectMapper.readTree(regOwner.getResponse().getContentAsString()).get("user").get("id").asLong();
+
+        MvcResult regPayer = mockMvc.perform(post("/api/v2/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Conc Payer\",\"email\":\"conc.payer@test.com\",\"upiId\":\"concpayer@okicici\",\"password\":\"StrongPass@2026\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String payerToken = objectMapper.readTree(regPayer.getResponse().getContentAsString()).get("accessToken").asText();
+        long payerId = objectMapper.readTree(regPayer.getResponse().getContentAsString()).get("user").get("id").asLong();
+
+        MvcResult grpRes = mockMvc.perform(post("/api/v2/groups")
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"groupName\":\"Concurrency Stress Group\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long groupId = objectMapper.readTree(grpRes.getResponse().getContentAsString()).get("id").asLong();
+
+        mockMvc.perform(post("/api/v2/groups/" + groupId + "/members")
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Conc Payer\",\"email\":\"conc.payer@test.com\",\"upiId\":\"concpayer@okicici\",\"role\":\"MEMBER\"}"))
+                .andExpect(status().isCreated());
+
+        // Verify two simultaneous authenticated STOMP sessions subscribe cleanly to the new group topic
+        for (String tok : List.of(ownerToken, payerToken)) {
+            StompHeaderAccessor acc = StompHeaderAccessor.create(StompCommand.CONNECT);
+            acc.addNativeHeader("Authorization", "Bearer " + tok);
+            acc.setLeaveMutable(true);
+            Message<?> conn = invokeInboundInterceptors(MessageBuilder.createMessage(new byte[0], acc.getMessageHeaders()));
+            StompHeaderAccessor sub = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+            sub.setDestination("/topic/groups/" + groupId);
+            sub.setUser(StompHeaderAccessor.wrap(conn).getUser());
+            invokeInboundInterceptors(MessageBuilder.createMessage(new byte[0], sub.getMessageHeaders()));
+        }
+
+        // Submit 6 concurrent expense POSTs under CountDownLatch
+        ExecutorService pool = Executors.newFixedThreadPool(6);
+        try {
+            CountDownLatch ready = new CountDownLatch(6);
+            CountDownLatch go = new CountDownLatch(1);
+            List<Future<Integer>> expFutures = new ArrayList<>();
+            long t0 = System.nanoTime();
+            for (int i = 0; i < 6; i++) {
+                final int idx = i;
+                Callable<Integer> task = () -> {
+                    ready.countDown();
+                    go.await();
+                    return mockMvc.perform(post("/api/v2/groups/" + groupId + "/expenses")
+                                    .header("Authorization", "Bearer " + ownerToken)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"description\":\"Conc Exp " + idx + "\",\"amountPaise\":20000,\"paidByUserId\":" + ownerId + ",\"splitType\":\"EQUAL\"}"))
+                            .andReturn().getResponse().getStatus();
+                };
+                expFutures.add(pool.submit(task));
+            }
+            ready.await();
+            go.countDown();
+            for (Future<Integer> f : expFutures) {
+                assertEquals(201, f.get());
+            }
+            double expMs = (System.nanoTime() - t0) / 1_000_000.0;
+            System.out.printf("[PERF] 6 concurrent expense POSTs completed in %.2f ms%n", expMs);
+
+            // Payer should have persisted notifications from broadcasts
+            assertTrue(notificationRepository.findTop30ByUserIdOrderByCreatedAtDesc(payerId).size() >= 6);
+
+            MvcResult optRes = mockMvc.perform(post("/api/v2/groups/" + groupId + "/optimization/run")
+                            .header("Authorization", "Bearer " + ownerToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"strategy\":\"EXACT\",\"persistPlan\":true,\"includeBenchmarks\":false}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.settlements", hasSize(1)))
+                    .andReturn();
+            long settlementId = objectMapper.readTree(optRes.getResponse().getContentAsString())
+                    .get("settlements").get(0).get("settlementId").asLong();
+
+            mockMvc.perform(post("/api/v2/settlements/" + settlementId + "/report")
+                            .header("Authorization", "Bearer " + payerToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"paymentReference\":\"CONCUTR2026\",\"idempotencyKey\":\"conc-rep-1\"}"))
+                    .andExpect(status().isOk());
+
+            // 4 concurrent confirmation attempts with distinct idempotency keys -> exactly 1 succeeds (200), 3 get 409 Conflict
+            CountDownLatch cReady = new CountDownLatch(4);
+            CountDownLatch cGo = new CountDownLatch(1);
+            List<Future<Integer>> confFutures = new ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                final int idx = i;
+                Callable<Integer> cTask = () -> {
+                    cReady.countDown();
+                    cGo.await();
+                    return mockMvc.perform(post("/api/v2/settlements/" + settlementId + "/confirm")
+                                    .header("Authorization", "Bearer " + ownerToken)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"idempotencyKey\":\"conc-conf-" + idx + "\"}"))
+                            .andReturn().getResponse().getStatus();
+                };
+                confFutures.add(pool.submit(cTask));
+            }
+            cReady.await();
+            cGo.countDown();
+            List<Integer> codes = new ArrayList<>();
+            for (Future<Integer> f : confFutures) {
+                codes.add(f.get());
+            }
+            long okCount = codes.stream().filter(c -> c == 200).count();
+            long conflictCount = codes.stream().filter(c -> c == 409).count();
+            assertEquals(1L, okCount, "Exactly 1 concurrent confirm must succeed: " + codes);
+            assertEquals(3L, conflictCount, "Remaining concurrent confirms must get 409 Conflict: " + codes);
+            assertEquals(1L, paymentRepository.findBySettlementIdOrderByCreatedAtDesc(settlementId).stream()
+                    .filter(p -> p.getStatus() == com.splitgraph.model.PaymentStatus.CONFIRMED).count());
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     private Message<?> invokeInboundInterceptors(Message<?> msg) {

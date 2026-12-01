@@ -79,7 +79,7 @@ public class AuthService {
         return issueTokens(user);
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = UnauthorizedException.class)
     public AuthResponse login(LoginRequest request, String ipAddress) {
         String email = request.email().trim().toLowerCase();
         User user = userRepository.findByEmailIgnoreCase(email)
@@ -100,7 +100,7 @@ public class AuthService {
         return issueTokens(user);
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = UnauthorizedException.class)
     public AuthResponse refresh(RefreshRequest request, String ipAddress) {
         String rawToken = request.refreshToken().trim();
         String tokenHash = jwtService.hashToken(rawToken);

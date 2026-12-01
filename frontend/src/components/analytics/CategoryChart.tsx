@@ -15,29 +15,41 @@ export function CategoryChart({ data }: { data: OverviewAnalytics["categoryBreak
           <div className="h-56">
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
-                <Pie data={data} dataKey="totalRupees" nameKey="category" innerRadius={48} outerRadius={80}>
+                <Pie
+                  data={data}
+                  dataKey="totalRupees"
+                  nameKey="category"
+                  innerRadius={48}
+                  outerRadius={80}
+                  animationDuration={300}
+                >
                   {data.map((_, idx) => (
                     <Cell key={idx} fill={COLORS[idx % COLORS.length]} />
                   ))}
                 </Pie>
                 <Tooltip
-                  contentStyle={{ backgroundColor: "#172033", borderColor: "#23304a", borderRadius: "0.75rem" }}
+                  contentStyle={{
+                    backgroundColor: "#172033",
+                    borderColor: "#23304a",
+                    borderRadius: "0.75rem",
+                    color: "#f8fafc",
+                  }}
                   formatter={(value: number) => formatPaise(Math.round(value * 100))}
                 />
               </PieChart>
             </ResponsiveContainer>
           </div>
-          <ul className="space-y-2 text-xs">
+          <ul className="space-y-2 text-xs min-w-0">
             {data.map((item, idx) => (
-              <li key={item.category} className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-2 text-ink">
+              <li key={item.category} className="flex items-center justify-between gap-2 min-w-0">
+                <span className="flex items-center gap-2 text-ink min-w-0 truncate">
                   <span
                     className="w-2.5 h-2.5 rounded-full shrink-0"
                     style={{ backgroundColor: COLORS[idx % COLORS.length] }}
                   />
-                  {item.category}
+                  <span className="truncate">{item.category}</span>
                 </span>
-                <span className="font-mono text-muted">
+                <span className="font-mono text-muted whitespace-nowrap shrink-0">
                   {formatPaise(item.totalPaise)} ({item.sharePercent}%)
                 </span>
               </li>

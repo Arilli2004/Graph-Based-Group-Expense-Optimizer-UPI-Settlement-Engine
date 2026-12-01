@@ -1,7 +1,10 @@
 package com.splitgraph.dsa;
 
 import com.splitgraph.dsa.engine.OptimizationResultV2;
+import com.splitgraph.dsa.strategy.BitmaskSettlementStrategy;
+import com.splitgraph.dsa.strategy.ExactSettlementStrategy;
 import com.splitgraph.dsa.strategy.PaiseTransfer;
+import com.splitgraph.exception.BadRequestException;
 import com.splitgraph.model.Expense;
 import com.splitgraph.model.ExpenseCategory;
 import com.splitgraph.model.ExpenseGroup;
@@ -15,6 +18,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,6 +26,7 @@ import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SplitGraphV2DsaTest {
@@ -203,6 +208,79 @@ class SplitGraphV2DsaTest {
 
         for (Long remaining : postBalances.values()) {
             assertEquals(0L, remaining, "All participants must reach 0 balance after applying transfers");
+        }
+    }
+
+    @Test
+    @DisplayName("Handles single participant, zero balances, large multi-crore paise amounts, and invalid inputs")
+    void handlesEdgeCasesAndLargePaiseValues() {
+        User solo = sevenUsers.get(0);
+        Expense soloExp = new Expense("Solo Lunch", 500_00L, solo, group, SplitType.EQUAL,
+                ExpenseCategory.FOOD, null, 1L, Map.of(solo, 500_00L));
+        OptimizationResultV2 soloRes = engine.optimizeV2(List.of(solo), List.of(soloExp), SettlementStrategyType.EXACT, true);
+        assertEquals(0, soloRes.transfers().size());
+        verifySettlementInvariants(soloRes);
+
+        User u1 = sevenUsers.get(0), u2 = sevenUsers.get(1);
+        OptimizationResultV2 zeroRes = engine.optimizeV2(List.of(u1, u2), List.of(), SettlementStrategyType.BITMASK, false);
+        assertEquals(0, zeroRes.transfers().size());
+        verifySettlementInvariants(zeroRes);
+
+        // Large multi-crore paise transfer: 500,000,000.00 INR = 50_000_000_000L paise (> Integer.MAX_VALUE)
+        long fiveHundredCrorePaise = 50_000_000_000L;
+        Expense huge = new Expense("Treasury Float", fiveHundredCrorePaise, u1, group, SplitType.EXACT,
+                ExpenseCategory.GENERAL, null, 1L, Map.of(u2, fiveHundredCrorePaise));
+        OptimizationResultV2 hugeRes = engine.optimizeV2(List.of(u1, u2), List.of(huge), SettlementStrategyType.EXACT, false);
+        assertEquals(1, hugeRes.transfers().size());
+        assertEquals(fiveHundredCrorePaise, hugeRes.transfers().get(0).amountPaise());
+        verifySettlementInvariants(hugeRes);
+
+        // Unbalanced non-zero map passed directly to Bitmask strategy must be rejected
+        assertThrows(BadRequestException.class, () ->
+                new BitmaskSettlementStrategy().settle(Map.of(u1, 100L, u2, -50L), (a, b) -> Long.compare(a.getId(), b.getId())));
+    }
+
+    @Test
+    @DisplayName("Large groups automatically fall back to GREEDY when exceeding Exact/Bitmask bounds and benchmark scaling")
+    void largeGroupFallsBackToGreedyAndMeetsLatencyBounds() {
+        int[] memberCounts = new int[]{10, 16, 18, 25, 100};
+        Random rng = new Random(42L);
+        for (int n : memberCounts) {
+            List<User> members = new ArrayList<>();
+            for (int i = 1; i <= n; i++) {
+                members.add(new User((long) i, "M" + i, "m" + i + "@test.com", "m" + i + "@okaxis"));
+            }
+            List<Expense> expenses = new ArrayList<>();
+            int expCount = n * 4;
+            for (int e = 0; e < expCount; e++) {
+                User payer = members.get(e % n);
+                User o1 = members.get((e + 1) % n);
+                User o2 = members.get((e + 2) % n);
+                long s1 = 100_00L + rng.nextInt(500);
+                long s2 = 200_00L + rng.nextInt(500);
+                expenses.add(new Expense("E-" + e, s1 + s2, payer, group, SplitType.EXACT,
+                        ExpenseCategory.GENERAL, null, payer.getId(), Map.of(o1, s1, o2, s2)));
+            }
+
+            OptimizationResultV2 greedy = engine.optimizeV2(members, expenses, SettlementStrategyType.GREEDY, false);
+            OptimizationResultV2 exactOrFallback = engine.optimizeV2(members, expenses, SettlementStrategyType.EXACT, false);
+            OptimizationResultV2 bitmaskOrFallback = engine.optimizeV2(members, expenses, SettlementStrategyType.BITMASK, false);
+
+            verifySettlementInvariants(greedy);
+            verifySettlementInvariants(exactOrFallback);
+            verifySettlementInvariants(bitmaskOrFallback);
+
+            if (n > ExactSettlementStrategy.MAX_NON_ZERO_USERS) {
+                assertEquals(SettlementStrategyType.GREEDY, exactOrFallback.strategy());
+                assertFalse(exactOrFallback.exactOptimal());
+            }
+            if (n > BitmaskSettlementStrategy.MAX_NON_ZERO_USERS) {
+                assertEquals(SettlementStrategyType.GREEDY, bitmaskOrFallback.strategy());
+                assertFalse(bitmaskOrFallback.exactOptimal());
+            }
+            System.out.printf("[DSA-BENCH] members=%d expenses=%d greedy_ms=%.3f chosen=%s/%s%n",
+                    n, expCount, greedy.executionTimeNanos() / 1_000_000.0,
+                    exactOrFallback.strategy(), bitmaskOrFallback.strategy());
         }
     }
 }

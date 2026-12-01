@@ -165,13 +165,34 @@ public class DebtSimplifierEngine {
         List<PaiseDebtEdge> rawEdges = extractDebtEdgesPaise(rawAdjacencyPaise);
         List<DebtCycleDto> detectedCycles = cycleDetector.detectCycles(rawAdjacencyPaise, userComparator());
 
-        // Step 3: Strategy execution
-        SettlementStrategy strategy = benchmarkService.getStrategy(strategyType);
-        StrategyExecutionResult strategyResult = strategy.settle(netBalancesPaise, userComparator());
+        // Step 3: Strategy execution (bounded exact solvers automatically fall back to O(N log N) GREEDY for large groups)
+        SettlementStrategyType requestedType = strategyType != null ? strategyType : SettlementStrategyType.GREEDY;
+        SettlementStrategy strategy = benchmarkService.getStrategy(requestedType);
+        StrategyExecutionResult strategyResult;
+        String fallbackReason = null;
+        try {
+            strategyResult = strategy.settle(netBalancesPaise, userComparator());
+        } catch (com.splitgraph.exception.BadRequestException boundEx) {
+            if (requestedType == SettlementStrategyType.GREEDY) {
+                throw boundEx;
+            }
+            fallbackReason = boundEx.getMessage() + " Automatically routed to GREEDY fallback.";
+            strategyResult = benchmarkService.getStrategy(SettlementStrategyType.GREEDY)
+                    .settle(netBalancesPaise, userComparator());
+        }
 
         // Step 4: Combine initial graph + balance steps with strategy execution steps
         List<AlgorithmStep> allSteps = new ArrayList<>();
         int stepIdx = 1;
+        if (fallbackReason != null) {
+            allSteps.add(new AlgorithmStep(
+                    stepIdx++,
+                    SettlementStepType.GRAPH_CONSTRUCTION,
+                    "Strategy Guardrail Fallback -> GREEDY",
+                    fallbackReason,
+                    null, null, null, null, totalSpendPaise
+            ));
+        }
         allSteps.add(new AlgorithmStep(
                 stepIdx++,
                 SettlementStepType.GRAPH_CONSTRUCTION,

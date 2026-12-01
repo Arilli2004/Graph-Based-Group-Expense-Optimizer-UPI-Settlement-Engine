@@ -94,6 +94,11 @@ export function ReceiptScanner({
           <CheckCircle2 className="w-4 h-4" />
           <span>Approved and saved as Expense #{receipt.approvedExpenseId}</span>
         </div>
+      ) : receipt.status === "REJECTED" ? (
+        <div className="flex items-center gap-2 text-xs text-red-400 font-semibold">
+          <AlertTriangle className="w-4 h-4" />
+          <span>This receipt was rejected and cannot be converted into an expense.</span>
+        </div>
       ) : (
         <form onSubmit={handleSubmit} className="space-y-3 pt-2 border-t border-line">
           <p className="text-xs font-semibold text-ink">Review &amp; Approve to Create Expense</p>

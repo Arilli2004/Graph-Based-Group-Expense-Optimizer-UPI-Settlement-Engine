@@ -34,7 +34,7 @@ export function ExpenseChart({ analytics }: { analytics: OverviewAnalytics }) {
               }}
               formatter={(value: number) => [formatPaise(Math.round(value * 100)), "Spend"]}
             />
-            <Bar dataKey="totalRupees" fill="#6366f1" radius={[6, 6, 0, 0]} />
+            <Bar dataKey="totalRupees" fill="#6366f1" radius={[6, 6, 0, 0]} animationDuration={300} />
           </BarChart>
         </ResponsiveContainer>
       </div>

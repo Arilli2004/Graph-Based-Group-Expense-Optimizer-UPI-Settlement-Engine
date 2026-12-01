@@ -88,7 +88,7 @@ public class PaymentTrackingService {
 
     @Transactional
     public SettlementDetailV2Dto initiate(Long settlementId, String idempotencyKey, UserPrincipal principal) {
-        Settlement settlement = findSettlementOrThrow(settlementId);
+        Settlement settlement = findSettlementForUpdateOrThrow(settlementId);
         GroupRole role = authorizationService.requireMembership(settlement.getGroup().getId(), principal);
 
         if (!settlement.getPayer().getId().equals(principal.getId()) && !role.canManageGroup()) {
@@ -122,7 +122,7 @@ public class PaymentTrackingService {
 
     @Transactional
     public SettlementDetailV2Dto reportPayment(Long settlementId, ReportPaymentRequest request, UserPrincipal principal) {
-        Settlement settlement = findSettlementOrThrow(settlementId);
+        Settlement settlement = findSettlementForUpdateOrThrow(settlementId);
         GroupRole role = authorizationService.requireMembership(settlement.getGroup().getId(), principal);
 
         if (!settlement.getPayer().getId().equals(principal.getId()) && !role.canManageGroup()) {
@@ -174,7 +174,7 @@ public class PaymentTrackingService {
 
     @Transactional
     public SettlementDetailV2Dto confirmPayment(Long settlementId, ConfirmPaymentRequest request, UserPrincipal principal) {
-        Settlement settlement = findSettlementOrThrow(settlementId);
+        Settlement settlement = findSettlementForUpdateOrThrow(settlementId);
         authorizationService.requireMembership(settlement.getGroup().getId(), principal);
 
         boolean isPayer = settlement.getPayer().getId().equals(principal.getId());
@@ -228,7 +228,7 @@ public class PaymentTrackingService {
 
     @Transactional
     public SettlementDetailV2Dto disputePayment(Long settlementId, DisputePaymentRequest request, UserPrincipal principal) {
-        Settlement settlement = findSettlementOrThrow(settlementId);
+        Settlement settlement = findSettlementForUpdateOrThrow(settlementId);
         GroupRole role = authorizationService.requireMembership(settlement.getGroup().getId(), principal);
 
         boolean isParty = settlement.getReceiver().getId().equals(principal.getId())
@@ -294,6 +294,11 @@ public class PaymentTrackingService {
 
     private Settlement findSettlementOrThrow(Long id) {
         return settlementRepository.findByIdWithUsers(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Settlement not found: " + id));
+    }
+
+    private Settlement findSettlementForUpdateOrThrow(Long id) {
+        return settlementRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Settlement not found: " + id));
     }
 
