@@ -1,0 +1,73 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: splitgraph
+      POSTGRES_USER: ${DATABASE_USERNAME:-splitgraph}
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:-splitgraph_dev_pass}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DATABASE_USERNAME:-splitgraph} -d splitgraph"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  ai-service:
+    build:
+      context: ./ai-service
+    environment:
+      SPLITGRAPH_AI_INTERNAL_TOKEN: ${AI_INTERNAL_TOKEN:-splitgraph-internal-dev-token}
+      SPLITGRAPH_AI_LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:1234/v1}
+      SPLITGRAPH_AI_LLM_API_KEY: ${LLM_API_KEY:-lm-studio}
+      SPLITGRAPH_AI_LLM_MODEL: ${LLM_MODEL:-local-model}
+    ports:
+      - "8000:8000"
+
+  backend:
+    build:
+      context: .
+    environment:
+      SPRING_PROFILES_ACTIVE: postgres
+      DATABASE_URL: jdbc:postgresql://postgres:5432/splitgraph
+      DATABASE_USERNAME: ${DATABASE_USERNAME:-splitgraph}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:-splitgraph_dev_pass}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_ENABLED: "true"
+      AI_SERVICE_URL: http://ai-service:8000
+      AI_INTERNAL_TOKEN: ${AI_INTERNAL_TOKEN:-splitgraph-internal-dev-token}
+      JWT_SECRET: ${JWT_SECRET:-c3BsaXRncmFwaC12Mi1kZXYtc2VjcmV0LWtleS1mb3ItbG9jYWwtdGVzdGluZy1vbmx5LTI1NmJpdA==}
+      CORS_ALLOWED_ORIGINS: http://localhost:5173,http://localhost:3000,http://localhost:8080,http://localhost
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ai-service:
+        condition: service_started
+
+  frontend:
+    build:
+      context: ./frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+
+volumes:
+  pg_data:

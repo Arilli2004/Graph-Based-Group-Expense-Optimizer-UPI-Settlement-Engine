@@ -31,3 +31,11 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### Frontend & AI Service ###
+frontend/node_modules/
+frontend/dist/
+ai-service/.pytest_cache/
+ai-service/**/__pycache__/
+*.pyc
+.env

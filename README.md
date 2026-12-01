@@ -1,123 +1,81 @@
-# SplitGraph — Graph-Based Group Expense Optimizer & UPI Settlement Engine
+# SplitGraph V2 — Graph-Based Group Expense Optimizer & Intelligent UPI Settlement Platform
 
-> A full-stack group expense splitter that models shared roommate/trip debts as a **Directed Weighted Graph**, detects circular debt loops via **DFS**, minimizes settlement transfers using **Dual Max-Heaps** in $O(N \log N)$ time, and generates one-tap **UPI payment deep links & QR codes**.
-
----
-
-## What It Does
-
-When roommates or friends split dozens of overlapping expenses, direct person-to-person repayments create unnecessary transfers and circular debt chains (e.g. *Rahul → Karthik → Ananya → Rahul*). **SplitGraph** eliminates redundant transfers:
-
-1. **Net Balance Aggregation ($O(E)$):** Collapses all equal and exact expense splits into a single net position per member.
-2. **Circular Debt Detection (DFS):** Runs a 3-color Depth-First Search on the pairwise debt adjacency graph to uncover circular debt loops and highlight them on the interactive graph UI.
-3. **Cash-Flow Minimization ($O(N \log N)$):** Uses Dual PriorityQueues (Max-Heaps) to greedily match the largest creditor with the largest debtor, producing the minimum settlement transactions.
-4. **One-Tap UPI Settlement:** Generates standards-compliant `upi://pay?pa=...&pn=...&am=...&cu=INR` deep links and scannable desktop QR codes for every settlement card.
+> Production-oriented collaborative financial platform with **integer-paise precision (`BIGINT`)**, **pluggable DSA settlement strategies**, **JWT + RBAC security**, **verified UPI lifecycle tracking**, **WebSocket STOMP real-time collaboration**, **PaddleOCR + LLM assistant microservice**, **What-If simulator**, and **React + TypeScript + Tailwind** fintech dashboard.
 
 ---
 
-## System Architecture
+## Architecture Overview
 
 ```text
-Browser UI (HTML5 + Tailwind CSS + Vis.js + QRCode.js)
-        │  REST / JSON (fetch)
+React + TypeScript + Vite SPA (frontend/)
+        │  REST (/api/v2/**) + STOMP WebSocket (/ws)
         ▼
-Controller Layer (GroupController, ExpenseController) + GlobalExceptionHandler
-        │
-        ▼
-Service Layer (GroupService, ExpenseService)
-        ├──▶ DSA Engine (DebtSimplifierEngine — pure Java, zero external graph libs)
-        │      ├── Step 1: HashMap<User, Double> Net Balance Aggregation
-        │      ├── Step 2: DFS Circular Debt Cycle Detector
-        │      └── Step 3: Dual Max-Heap Cash-Flow Minimizer + UPI Link Builder
-        └──▶ Repository Layer (Spring Data JPA + H2 / PostgreSQL)
-```
-
-### Package Structure
-
-```text
-src/main/java/com/splitgraph/
-├── SplitGraphApplication.java
-├── config/DataSeeder.java              # Preloads "Hostel Room 304" with 4 members & 5 expenses
-├── controller/
-│   ├── ExpenseController.java
-│   └── GroupController.java
-├── dsa/
-│   └── DebtSimplifierEngine.java       # Core graph & heap simplification engine
-├── dto/                                # Immutable Java 17 records for API contracts
-├── exception/                          # GlobalExceptionHandler + custom HTTP exceptions
-├── model/                              # User, ExpenseGroup, Expense, SplitType
-├── repository/                         # JPA repositories with @EntityGraph fetch joins
-└── service/                            # GroupService, ExpenseService
+Spring Boot 3.5 Backend (src/main/java/com/splitgraph/)
+  ├── Security: JWT Access + Refresh Token Rotation, BCrypt, Group RBAC, Rate Limiting
+  ├── Financial Core: Integer Paise (long / BIGINT), Zero-Sum & Split Invariants
+  ├── DSA Engine: Greedy Dual Max-Heap, Exact Backtracking, Bitmask DP, 3-Color DFS Cycles
+  ├── Settlement Lifecycle: PENDING -> INITIATED -> PAYMENT_REPORTED -> CONFIRMED / DISPUTED
+  ├── Governance: Fraud Anomaly Risk Scoring (0-100) + Immutable Audit Logs + PDF/CSV Exports
+  ├── Persistence: PostgreSQL + Flyway (V1 baseline + V2 enterprise schema) + Redis cache/rate-limit
+  └── AI Gateway ──▶ Python FastAPI Microservice (ai-service/) [PaddleOCR + Configurable LLM]
 ```
 
 ---
 
-## DSA Complexity Analysis
+## Database & Entity Relationships (Flyway)
 
-Let $N$ = number of group members and $E$ = total split entries across all expenses in the group:
+Migrations live in `src/main/resources/db/migration/`:
+- `V1__v1_baseline_schema.sql`: Preserves V1 tables (`users`, `expense_groups`, `group_members`, `expenses`, `expense_splits`).
+- `V2__v2_enterprise_schema.sql`: Non-destructive upgrade adding `amount_paise` / `owed_paise` (`BIGINT`), `role`, `refresh_tokens`, `settlement_plans`, `settlements`, `payments`, `receipts`, `receipt_items`, `audit_logs`, `notifications`, `fraud_events`, `ai_conversations`, `ai_messages`.
 
-| Phase | Data Structure / Algorithm | Time Complexity | Space Complexity |
+---
+
+## DSA Complexity & Bounds
+
+| Strategy | Algorithm | Time Complexity | Bounds / Guarantee |
 |---|---|---|---|
-| **1. Net Balance Aggregation** | `HashMap<User, Double>` + exact 2-decimal rounding | $O(E)$ | $O(N)$ |
-| **2. Raw Graph & Cycle Detection** | Pairwise adjacency `Map` + 3-color DFS with recursion stack | $O(E + N^2)$ | $O(N^2)$ |
-| **3. Cash-Flow Minimization** | Dual `PriorityQueue` Max-Heaps (Creditors & Debtors) | $O(N \log N)$ | $O(N)$ |
-
-Because each greedy heap match settles at least one member completely to `₹0.00`, the simplified plan requires at most $N - 1$ transactions.
-
----
-
-## REST API Reference
-
-| Method | Endpoint | Description |
-|---|---|---|
-| `POST` | `/api/groups` | Create a new expense group |
-| `GET` | `/api/groups` | List all groups with members and expense counts |
-| `GET` | `/api/groups/{groupId}` | Fetch details for a single group |
-| `POST` | `/api/groups/{groupId}/members` | Enroll a friend (`name`, `email`, `upiId`) into a group |
-| `POST` | `/api/groups/{groupId}/expenses` | Record an `EQUAL` or `EXACT` split expense |
-| `GET` | `/api/groups/{groupId}/expenses` | List all raw expenses in a group |
-| `DELETE` | `/api/groups/{groupId}/expenses/{expenseId}` | Delete an expense and recalculate settlements |
-| `GET` | `/api/groups/{groupId}/simplify` | Run DFS cycle detection & heap optimization; returns raw edges, cycles, net balances, and UPI transactions |
+| `GREEDY` | Dual `PriorityQueue` Max-Heaps | $O(N \log N)$ | Heuristic, scales to thousands of members |
+| `EXACT` | Backtracking + Zero-Sum Pair Pruning | Worst-case exponential in $M$ | Proven exact minimum; bounded to $M \le 18$ non-zero members |
+| `BITMASK` | Bitmask DP Zero-Sum Subset Partition | $O(3^M)$ | Proven exact minimum ($M - K$); bounded to $M \le 16$ |
+| `CycleDetector` | 3-Color DFS + Recursion Stack | $O(V + E)$ | Surfaces circular debt paths & bottleneck paise |
 
 ---
 
 ## Quick Start
 
-### Prerequisites
-- **Java 17+** (verified on JDK 17+)
-- Maven Wrapper (`./mvnw` / `mvnw.cmd`) is included — no global Maven installation required.
-
-### 1. Run the Application (H2 In-Memory Database)
+### 1. Run via Docker Compose (Full Stack: PostgreSQL + Redis + Backend + AI Service + Frontend)
 
 ```bash
-# Windows
-.\mvnw.cmd spring-boot:run
+docker compose up --build
+```
+- **Frontend UI:** http://localhost:3000
+- **Backend API & Swagger:** http://localhost:8080/swagger-ui.html
+- **AI Microservice Health:** http://localhost:8000/health
 
-# macOS / Linux
+### 2. Local Development (Zero External DB Required)
+
+**Backend (H2 PostgreSQL-mode + Flyway):**
+```bash
 ./mvnw spring-boot:run
 ```
-
-Open **http://localhost:8080** in your browser.
-The app automatically seeds **"Hostel Room 304"** with 4 roommates (`Rahul Sharma`, `Karthik Nair`, `Ananya Iyer`, `Vikram Patel`) and 5 overlapping expenses containing a circular debt (`Rahul -> Karthik -> Ananya -> Rahul`).
-
-- **H2 Console:** `http://localhost:8080/h2-console` (JDBC URL: `jdbc:h2:mem:splitgraphdb`, User: `sa`, empty password)
-
-### 2. Run with PostgreSQL (Optional Production Profile)
-
-Set environment variables and run with the `postgres` profile:
-
+**Frontend (Vite Dev Server):**
 ```bash
-.\mvnw.cmd spring-boot:run -Dspring-boot.run.profiles=postgres
+cd frontend && npm install && npm run dev
+```
+**AI Microservice (FastAPI):**
+```bash
+cd ai-service && pip install -r requirements.txt && uvicorn app.main:app --port 8000
 ```
 
-Uses `DATABASE_URL`, `DATABASE_USERNAME`, and `DATABASE_PASSWORD` (see [application-postgres.properties](src/main/resources/application-postgres.properties)).
+### Demo Credentials (Pre-seeded `Hostel Room 304`)
+- **Group Owner:** `rahul.sharma@college.edu` / `SplitGraph@2026`
+- **Roommates:** `karthik.nair@college.edu`, `ananya.iyer@college.edu`, `vikram.patel@college.edu` / `SplitGraph@2026`
+- **Platform Admin:** `admin@splitgraph.app` / `Admin@2026`
 
-### 3. Run the Test Suite
+---
 
-```bash
-.\mvnw.cmd test
-```
+## Running Automated Tests
 
-Includes:
-- `DebtSimplifierEngineTest`: circular debt cancellation (`A -> B -> C -> A` -> 0 transactions), multi-person optimization + UPI deep links, and floating-point precision (`₹100` split 3 ways).
-- `GroupExpenseControllerIntegrationTest`: full Spring Boot + H2 + MockMvc end-to-end API tests.
+- **Backend (JUnit 5 + MockMvc + Flyway + DSA Invariants):** `./mvnw test`
+- **Frontend (Vitest + React Testing Library + TypeScript Build):** `cd frontend && npm test && npm run build`
+- **AI Microservice (Pytest):** `cd ai-service && pytest -v`
