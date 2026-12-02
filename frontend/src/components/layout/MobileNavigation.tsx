@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { NavLink } from "react-router-dom";
 import { X } from "lucide-react";
 import { NAV_ITEMS } from "./Sidebar";
@@ -5,20 +6,38 @@ import { useAuth } from "../../context/AuthContext";
 
 export function MobileNavigation({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { logout } = useAuth();
+  const closeRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    closeRef.current?.focus();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 lg:hidden flex">
+    <div className="fixed inset-0 z-50 lg:hidden flex" role="dialog" aria-modal="true" aria-label="Mobile navigation">
       <div className="fixed inset-0 bg-black/60" onClick={onClose} aria-hidden="true" />
       <div className="relative w-72 max-w-[85vw] bg-surface border-r border-line h-full flex flex-col z-10">
         <div className="px-5 py-4 border-b border-line flex items-center justify-between">
           <span className="font-bold text-base text-ink">SplitGraph V2</span>
-          <button type="button" onClick={onClose} className="p-1.5 rounded-lg text-muted hover:text-ink" aria-label="Close menu">
+          <button
+            ref={closeRef}
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+            aria-label="Close menu"
+          >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+        <nav className="flex-1 p-3 space-y-1 overflow-y-auto" aria-label="Mobile drawer links">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             return (

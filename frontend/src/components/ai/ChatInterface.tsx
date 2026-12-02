@@ -96,6 +96,7 @@ export function ChatInterface({
       <form onSubmit={handleSubmit} className="p-3 border-t border-line flex items-center gap-2">
         <input
           type="text"
+          aria-label="Ask the AI financial assistant"
           value={input}
           onChange={(e) => setInput(e.target.value)}
           placeholder="Ask about balances, spending, or settlements..."

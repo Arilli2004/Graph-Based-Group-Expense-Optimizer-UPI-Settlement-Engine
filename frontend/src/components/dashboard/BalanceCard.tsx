@@ -1,3 +1,4 @@
+import { memo } from "react";
 import type { LucideIcon } from "lucide-react";
 
 interface BalanceCardProps {
@@ -8,7 +9,13 @@ interface BalanceCardProps {
   tone?: "neutral" | "success" | "danger" | "indigo" | "warning";
 }
 
-export function BalanceCard({ label, value, subtitle, icon: Icon, tone = "neutral" }: BalanceCardProps) {
+export const BalanceCard = memo(function BalanceCard({
+  label,
+  value,
+  subtitle,
+  icon: Icon,
+  tone = "neutral",
+}: BalanceCardProps) {
   const toneStyles: Record<string, string> = {
     neutral: "text-ink",
     success: "text-emerald-400",
@@ -24,9 +31,9 @@ export function BalanceCard({ label, value, subtitle, icon: Icon, tone = "neutra
         <p className={`mt-1.5 text-2xl font-bold font-mono tabular-nums ${toneStyles[tone]}`}>{value}</p>
         <p className="mt-1 text-xs text-muted">{subtitle}</p>
       </div>
-      <div className="p-2.5 rounded-xl bg-surface border border-line text-indigo-400">
+      <div className="p-2.5 rounded-xl bg-surface border border-line text-indigo-400" aria-hidden="true">
         <Icon className="w-5 h-5" />
       </div>
     </div>
   );
-}
+});

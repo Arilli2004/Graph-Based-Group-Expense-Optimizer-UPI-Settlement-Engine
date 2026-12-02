@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Download } from "lucide-react";
@@ -6,9 +6,14 @@ import type { AppOutletContext } from "../components/layout/AppShell";
 import { analyticsApi } from "../api/endpoints";
 import { downloadAuthorizedBlob } from "../api/client";
 import { formatPaise } from "../utils/format";
-import { MonthlyChart } from "../components/analytics/MonthlyChart";
-import { CategoryChart } from "../components/analytics/CategoryChart";
 import { EmptyState, SpinnerBanner } from "../components/common/StateViews";
+
+const MonthlyChart = lazy(() =>
+  import("../components/analytics/MonthlyChart").then((m) => ({ default: m.MonthlyChart }))
+);
+const CategoryChart = lazy(() =>
+  import("../components/analytics/CategoryChart").then((m) => ({ default: m.CategoryChart }))
+);
 
 export function AnalyticsPage() {
   const { activeGroupId } = useOutletContext<AppOutletContext>();
@@ -108,10 +113,12 @@ export function AnalyticsPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <MonthlyChart data={analytics.monthlyTrends} />
-        <CategoryChart data={analytics.categoryBreakdown} />
-      </div>
+      <Suspense fallback={<SpinnerBanner label="Rendering analytics charts..." />}>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <MonthlyChart data={analytics.monthlyTrends} />
+          <CategoryChart data={analytics.categoryBreakdown} />
+        </div>
+      </Suspense>
 
       <div className="bg-card border border-line rounded-xl overflow-hidden">
         <div className="px-5 py-4 border-b border-line">

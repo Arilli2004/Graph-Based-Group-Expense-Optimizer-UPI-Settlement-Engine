@@ -149,9 +149,13 @@ export function DebtGraph({
   const edgeCount = mode === "before" ? rawEdges.length : settlements.length;
 
   return (
-    <div className="bg-card border border-line rounded-xl overflow-hidden">
+    <section
+      className="bg-card border border-line rounded-xl overflow-hidden"
+      role="region"
+      aria-label={`${title}: ${edgeCount} ${mode === "before" ? "raw edges" : "transfers"} across ${balances.length} members`}
+    >
       <div className="px-4 py-3 border-b border-line flex items-center justify-between">
-        <span className="text-xs font-semibold text-ink">{title}</span>
+        <h2 className="text-xs font-semibold text-ink">{title}</h2>
         <span
           className={`text-[11px] font-mono px-2 py-0.5 rounded ${
             mode === "before" ? "bg-red-500/15 text-red-300" : "bg-emerald-500/15 text-emerald-300"
@@ -161,6 +165,10 @@ export function DebtGraph({
         </span>
       </div>
       <div ref={containerRef} className="w-full h-80 bg-canvas" />
-    </div>
+      <p className="sr-only">
+        Interactive debt graph with {balances.length} members and {edgeCount}{" "}
+        {mode === "before" ? "raw pairwise debts" : "simplified settlement transfers"}.
+      </p>
+    </section>
   );
 }

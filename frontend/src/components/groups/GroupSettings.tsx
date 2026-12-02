@@ -64,6 +64,7 @@ export function GroupSettings({
         className="w-full rounded-lg bg-surface border border-line px-3 py-2 text-sm text-ink"
       />
       <select
+        aria-label="Member role"
         value={role}
         onChange={(e) => setRole(e.target.value as GroupRole)}
         className="w-full rounded-lg bg-surface border border-line px-3 py-2 text-sm text-ink"

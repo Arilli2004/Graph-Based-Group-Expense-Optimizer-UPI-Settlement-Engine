@@ -576,6 +576,22 @@ class SplitGraphV2IntegrationTest {
         }
     }
 
+    @Test
+    @DisplayName("ProductionSecurityValidator rejects default dev secrets and wildcard CORS when prod profile is active")
+    void productionSecurityValidatorRejectsWeakSecretsInProdProfile() {
+        org.springframework.mock.env.MockEnvironment prodEnv = new org.springframework.mock.env.MockEnvironment();
+        prodEnv.setActiveProfiles("prod");
+        com.splitgraph.security.ProductionSecurityValidator validator =
+                new com.splitgraph.security.ProductionSecurityValidator(prodEnv, properties);
+        assertThrows(IllegalStateException.class, validator::validateProductionSecrets);
+
+        SplitGraphProperties strongProps = new SplitGraphProperties();
+        strongProps.getSecurity().setJwtSecret("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVm");
+        strongProps.getSecurity().setAllowedOrigins(List.of("https://splitgraph.example.com"));
+        strongProps.getAi().setInternalToken("strong-production-internal-token-2026");
+        new com.splitgraph.security.ProductionSecurityValidator(prodEnv, strongProps).validateProductionSecrets();
+    }
+
     private Message<?> invokeInboundInterceptors(Message<?> msg) {
         Message<?> current = msg;
         for (ChannelInterceptor interceptor : clientInboundChannel.getInterceptors()) {

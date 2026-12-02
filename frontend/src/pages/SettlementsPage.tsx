@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AppOutletContext } from "../components/layout/AppShell";
@@ -9,9 +9,14 @@ import { useToast } from "../context/ToastContext";
 import type { SettlementDetail } from "../types/api";
 import { makeIdempotencyKey } from "../utils/format";
 import { SettlementCard } from "../components/settlements/SettlementCard";
-import { QRCodeModal } from "../components/settlements/QRCodeModal";
-import { PaymentModal } from "../components/settlements/PaymentModal";
 import { EmptyState, SpinnerBanner } from "../components/common/StateViews";
+
+const QRCodeModal = lazy(() =>
+  import("../components/settlements/QRCodeModal").then((m) => ({ default: m.QRCodeModal }))
+);
+const PaymentModal = lazy(() =>
+  import("../components/settlements/PaymentModal").then((m) => ({ default: m.PaymentModal }))
+);
 
 export function SettlementsPage() {
   const { user } = useAuth();
@@ -128,23 +133,23 @@ export function SettlementsPage() {
         </div>
       )}
 
-      <QRCodeModal settlement={qrTarget} onClose={() => setQrTarget(null)} />
-      <PaymentModal
-        settlement={modalState?.settlement ?? null}
-        mode={modalState?.mode ?? "report"}
-        submitting={reportMutation.isPending || disputeMutation.isPending}
-        onClose={() => setModalState(null)}
-        onSubmitReport={async (ref, notes) => {
-          if (modalState) {
-            await reportMutation.mutateAsync({ id: modalState.settlement.id, ref, notes });
-          }
-        }}
-        onSubmitDispute={async (reason) => {
-          if (modalState) {
-            await disputeMutation.mutateAsync({ id: modalState.settlement.id, reason });
-          }
-        }}
-      />
+      <Suspense fallback={null}>
+        {qrTarget && <QRCodeModal settlement={qrTarget} onClose={() => setQrTarget(null)} />}
+        {modalState && (
+          <PaymentModal
+            settlement={modalState.settlement}
+            mode={modalState.mode}
+            submitting={reportMutation.isPending || disputeMutation.isPending}
+            onClose={() => setModalState(null)}
+            onSubmitReport={async (ref, notes) => {
+              await reportMutation.mutateAsync({ id: modalState.settlement.id, ref, notes });
+            }}
+            onSubmitDispute={async (reason) => {
+              await disputeMutation.mutateAsync({ id: modalState.settlement.id, reason });
+            }}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

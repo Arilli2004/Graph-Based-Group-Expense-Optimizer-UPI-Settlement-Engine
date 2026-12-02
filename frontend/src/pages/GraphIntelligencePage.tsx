@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { lazy, Suspense, useCallback, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Play } from "lucide-react";
@@ -9,9 +9,12 @@ import type { BalanceV2, SettlementStrategyType } from "../types/api";
 import { formatPaise } from "../utils/format";
 import { AlgorithmSelector } from "../components/graph/AlgorithmSelector";
 import { CycleHighlight } from "../components/graph/CycleHighlight";
-import { DebtGraph } from "../components/graph/DebtGraph";
 import { ExecutionTimeline } from "../components/graph/ExecutionTimeline";
 import { EmptyState, ErrorBanner, SpinnerBanner } from "../components/common/StateViews";
+
+const DebtGraph = lazy(() =>
+  import("../components/graph/DebtGraph").then((m) => ({ default: m.DebtGraph }))
+);
 
 export function GraphIntelligencePage() {
   const { activeGroupId } = useOutletContext<AppOutletContext>();
@@ -86,28 +89,30 @@ export function GraphIntelligencePage() {
 
       <CycleHighlight cycles={graph.detectedCycles} />
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <DebtGraph
-          title="Before: Raw Pairwise Debt Web"
-          mode="before"
-          balances={graph.netBalances}
-          rawEdges={graph.rawDebtEdges}
-          settlements={graph.settlements}
-          cycles={graph.detectedCycles}
-          highlightedNodeIds={highlightedNodeIds}
-          onSelectNode={setSelectedNode}
-        />
-        <DebtGraph
-          title={`After: ${graph.strategy} Minimum Cash Flow`}
-          mode="after"
-          balances={graph.netBalances}
-          rawEdges={graph.rawDebtEdges}
-          settlements={graph.settlements}
-          cycles={graph.detectedCycles}
-          highlightedNodeIds={highlightedNodeIds}
-          onSelectNode={setSelectedNode}
-        />
-      </div>
+      <Suspense fallback={<SpinnerBanner label="Loading interactive debt graph..." />}>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <DebtGraph
+            title="Before: Raw Pairwise Debt Web"
+            mode="before"
+            balances={graph.netBalances}
+            rawEdges={graph.rawDebtEdges}
+            settlements={graph.settlements}
+            cycles={graph.detectedCycles}
+            highlightedNodeIds={highlightedNodeIds}
+            onSelectNode={setSelectedNode}
+          />
+          <DebtGraph
+            title={`After: ${graph.strategy} Minimum Cash Flow`}
+            mode="after"
+            balances={graph.netBalances}
+            rawEdges={graph.rawDebtEdges}
+            settlements={graph.settlements}
+            cycles={graph.detectedCycles}
+            highlightedNodeIds={highlightedNodeIds}
+            onSelectNode={setSelectedNode}
+          />
+        </div>
+      </Suspense>
 
       {selectedNode && (
         <div className="bg-card border border-indigo-500/40 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">

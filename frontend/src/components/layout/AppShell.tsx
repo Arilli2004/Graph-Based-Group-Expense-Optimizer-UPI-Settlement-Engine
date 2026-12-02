@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Outlet } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { governanceApi, groupsApi } from "../../api/endpoints";
@@ -43,10 +43,25 @@ export function AppShell() {
     }
   }, [activeGroupId]);
 
+  const handleSelectGroup = useCallback((id: number) => {
+    setActiveGroupId(id);
+  }, []);
+
+  const outletContext = useMemo(
+    () => ({ groups, activeGroupId, setActiveGroupId: handleSelectGroup }),
+    [groups, activeGroupId, handleSelectGroup]
+  );
+
   useGroupWebSocket(activeGroupId);
 
   return (
     <div className="min-h-screen flex bg-canvas text-ink">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-3 focus:py-2 focus:rounded-lg focus:bg-indigo-600 focus:text-white focus:text-xs focus:font-semibold"
+      >
+        Skip to main content
+      </a>
       <Sidebar />
       <MobileNavigation open={mobileMenuOpen} onClose={() => setMobileMenuOpen(false)} />
 
@@ -54,12 +69,12 @@ export function AppShell() {
         <Topbar
           groups={groups}
           activeGroupId={activeGroupId}
-          onSelectGroup={setActiveGroupId}
+          onSelectGroup={handleSelectGroup}
           notifications={notifications}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
         />
-        <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">
-          <Outlet context={{ groups, activeGroupId, setActiveGroupId }} />
+        <main id="main-content" tabIndex={-1} className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto focus:outline-none">
+          <Outlet context={outletContext} />
         </main>
       </div>
     </div>

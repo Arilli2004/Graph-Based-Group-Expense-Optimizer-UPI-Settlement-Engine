@@ -163,7 +163,7 @@ export function ExpenseForm({
       </div>
 
       {errorMsg && (
-        <p className="text-xs text-red-400 bg-red-950/30 border border-red-500/40 rounded-lg px-3 py-2">
+        <p role="alert" className="text-xs text-red-400 bg-red-950/30 border border-red-500/40 rounded-lg px-3 py-2">
           {errorMsg}
         </p>
       )}

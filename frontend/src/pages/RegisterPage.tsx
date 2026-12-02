@@ -52,7 +52,7 @@ export function RegisterPage() {
         </div>
 
         {serverError && (
-          <div className="text-xs text-red-300 bg-red-950/40 border border-red-500/40 rounded-lg p-3">
+          <div role="alert" className="text-xs text-red-300 bg-red-950/40 border border-red-500/40 rounded-lg p-3">
             {serverError}
           </div>
         )}

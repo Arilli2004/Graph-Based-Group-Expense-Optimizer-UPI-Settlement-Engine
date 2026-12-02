@@ -35,6 +35,8 @@ build/
 ### Frontend & AI Service ###
 frontend/node_modules/
 frontend/dist/
+frontend/test-results/
+frontend/playwright-report/
 ai-service/.pytest_cache/
 ai-service/**/__pycache__/
 *.pyc

@@ -26,6 +26,7 @@ export function ReceiptUploader({
       <p className="text-xs text-muted">Supports PNG, JPG, WEBP, or PDF up to 10 MB.</p>
       <input
         type="file"
+        aria-label="Upload receipt image or PDF"
         accept="image/png,image/jpeg,image/webp,application/pdf"
         onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
         className="block w-full text-xs text-muted file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-600 file:text-white hover:file:bg-indigo-500"

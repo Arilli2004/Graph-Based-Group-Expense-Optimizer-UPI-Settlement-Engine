@@ -6,7 +6,11 @@ const COLORS = ["#6366f1", "#10b981", "#f59e0b", "#8b5cf6", "#ec4899", "#06b6d4"
 
 export function CategoryChart({ data }: { data: OverviewAnalytics["categoryBreakdown"] }) {
   return (
-    <div className="bg-card border border-line rounded-xl p-5">
+    <section
+      className="bg-card border border-line rounded-xl p-5"
+      role="region"
+      aria-label={`Category Distribution chart across ${data.length} expense categories`}
+    >
       <h3 className="text-sm font-semibold text-ink mb-4">Category Distribution</h3>
       {data.length === 0 ? (
         <p className="text-sm text-muted text-center py-12">No categorized expenses yet.</p>
@@ -57,6 +61,6 @@ export function CategoryChart({ data }: { data: OverviewAnalytics["categoryBreak
           </ul>
         </div>
       )}
-    </div>
+    </section>
   );
 }

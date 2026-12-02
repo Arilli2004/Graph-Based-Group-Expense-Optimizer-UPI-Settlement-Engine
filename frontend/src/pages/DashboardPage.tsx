@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { useOutletContext, Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDownLeft, ArrowUpRight, Clock, Wallet } from "lucide-react";
@@ -6,10 +7,15 @@ import { analyticsApi, expensesApi, optimizationApi, settlementsApi } from "../a
 import { useAuth } from "../context/AuthContext";
 import { formatPaise } from "../utils/format";
 import { BalanceCard } from "../components/dashboard/BalanceCard";
-import { ExpenseChart } from "../components/dashboard/ExpenseChart";
 import { RecentActivity } from "../components/dashboard/RecentActivity";
-import { CategoryChart } from "../components/analytics/CategoryChart";
-import { EmptyState, LoadingCards } from "../components/common/StateViews";
+import { EmptyState, LoadingCards, SpinnerBanner } from "../components/common/StateViews";
+
+const ExpenseChart = lazy(() =>
+  import("../components/dashboard/ExpenseChart").then((m) => ({ default: m.ExpenseChart }))
+);
+const CategoryChart = lazy(() =>
+  import("../components/analytics/CategoryChart").then((m) => ({ default: m.CategoryChart }))
+);
 
 export function DashboardPage() {
   const { user } = useAuth();
@@ -117,10 +123,12 @@ export function DashboardPage() {
       )}
 
       {analytics && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <ExpenseChart analytics={analytics} />
-          <CategoryChart data={analytics.categoryBreakdown} />
-        </div>
+        <Suspense fallback={<SpinnerBanner label="Loading spending charts..." />}>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <ExpenseChart analytics={analytics} />
+            <CategoryChart data={analytics.categoryBreakdown} />
+          </div>
+        </Suspense>
       )}
 
       <RecentActivity expenses={expensePage?.content ?? []} />
