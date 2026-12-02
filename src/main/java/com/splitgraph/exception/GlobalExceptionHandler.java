@@ -7,16 +7,18 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 import java.time.Instant;
 import java.util.List;
 
 /**
- * Translates domain and validation exceptions into consistent JSON API error payloads.
+ * Translates domain, security, upload, and validation exceptions into stable JSON API error payloads.
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -39,6 +41,25 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiErrorResponse> handleConflict(ConflictException ex,
                                                            HttpServletRequest request) {
         return buildError(HttpStatus.CONFLICT, "RESOURCE_CONFLICT", ex.getMessage(), List.of(), request);
+    }
+
+    @ExceptionHandler(UnauthorizedException.class)
+    public ResponseEntity<ApiErrorResponse> handleUnauthorized(UnauthorizedException ex,
+                                                               HttpServletRequest request) {
+        return buildError(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", ex.getMessage(), List.of(), request);
+    }
+
+    @ExceptionHandler({ForbiddenException.class, AccessDeniedException.class})
+    public ResponseEntity<ApiErrorResponse> handleForbidden(Exception ex,
+                                                            HttpServletRequest request) {
+        return buildError(HttpStatus.FORBIDDEN, "ACCESS_DENIED", ex.getMessage(), List.of(), request);
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<ApiErrorResponse> handleUploadSize(MaxUploadSizeExceededException ex,
+                                                             HttpServletRequest request) {
+        return buildError(HttpStatus.PAYLOAD_TOO_LARGE, "FILE_TOO_LARGE",
+                "Uploaded file exceeds the 10 MB limit", List.of(), request);
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

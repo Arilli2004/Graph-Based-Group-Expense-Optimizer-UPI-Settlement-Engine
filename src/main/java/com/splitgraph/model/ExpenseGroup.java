@@ -31,6 +31,15 @@ public class ExpenseGroup {
     @Column(name = "group_name", nullable = false, length = 120)
     private String groupName;
 
+    @Column(length = 400)
+    private String description;
+
+    @Column(nullable = false, length = 10)
+    private String currency = "INR";
+
+    @Column(name = "created_by_id")
+    private Long createdById;
+
     @ManyToMany(fetch = FetchType.LAZY)
     @JoinTable(
             name = "group_members",
@@ -43,12 +52,24 @@ public class ExpenseGroup {
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 
+    @Column(name = "updated_at", nullable = false)
+    private Instant updatedAt = Instant.now();
+
     protected ExpenseGroup() {
     }
 
     public ExpenseGroup(String groupName) {
         this.groupName = groupName;
         this.createdAt = Instant.now();
+        this.updatedAt = this.createdAt;
+    }
+
+    public ExpenseGroup(String groupName, String description, Long createdById) {
+        this.groupName = groupName;
+        this.description = description;
+        this.createdById = createdById;
+        this.createdAt = Instant.now();
+        this.updatedAt = this.createdAt;
     }
 
     public Long getId() {
@@ -65,6 +86,33 @@ public class ExpenseGroup {
 
     public void setGroupName(String groupName) {
         this.groupName = groupName;
+        this.updatedAt = Instant.now();
+    }
+
+    public String getDescription() {
+        return description;
+    }
+
+    public void setDescription(String description) {
+        this.description = description;
+        this.updatedAt = Instant.now();
+    }
+
+    public String getCurrency() {
+        return currency;
+    }
+
+    public void setCurrency(String currency) {
+        this.currency = currency;
+        this.updatedAt = Instant.now();
+    }
+
+    public Long getCreatedById() {
+        return createdById;
+    }
+
+    public void setCreatedById(Long createdById) {
+        this.createdById = createdById;
     }
 
     public Set<User> getMembers() {
@@ -73,10 +121,12 @@ public class ExpenseGroup {
 
     public void setMembers(Set<User> members) {
         this.members = members;
+        this.updatedAt = Instant.now();
     }
 
     public void addMember(User user) {
         this.members.add(user);
+        this.updatedAt = Instant.now();
     }
 
     public Instant getCreatedAt() {
@@ -85,6 +135,14 @@ public class ExpenseGroup {
 
     public void setCreatedAt(Instant createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public Instant getUpdatedAt() {
+        return updatedAt;
+    }
+
+    public void setUpdatedAt(Instant updatedAt) {
+        this.updatedAt = updatedAt;
     }
 
     @Override
